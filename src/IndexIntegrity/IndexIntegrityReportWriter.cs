@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
@@ -147,7 +148,7 @@ internal sealed class IndexIntegrityReportWriter : IDisposable
         _stream.Dispose();
     }
 
-    public static async Task<IReadOnlyList<IndexIntegritySelection>> ReadSelectionAsync(FileStream stream,
+    public static async Task<long> ValidateSelectionAsync(FileStream stream,
         IntegrityRun check, IntegritySelectionRequest request, CancellationToken cancel)
     {
         if (stream.Length != check.ReportLength ||
@@ -155,9 +156,22 @@ internal sealed class IndexIntegrityReportWriter : IDisposable
             throw new InvalidDataException("The integrity report was modified.");
         stream.Position = 0;
 
-        var ids = request.DifferenceIds == null ? new HashSet<long>() : new HashSet<long>(request.DifferenceIds);
-        var kinds = request.Kinds == null ? new HashSet<DifferenceKind>() : new HashSet<DifferenceKind>(request.Kinds);
-        var selected = new List<IndexIntegritySelection>();
+        long selectedCount = 0;
+        await foreach (var _ in ReadSelectionAsync(stream, check, request, cancel).ConfigureAwait(false))
+            selectedCount++;
+        if (!request.SelectsAll && (selectedCount == 0 ||
+            request.DifferenceIds is { } ids && ids.LongLength != selectedCount))
+            throw new InvalidIntegritySelectionException();
+
+        stream.Position = 0;
+        return selectedCount;
+    }
+
+    public static async IAsyncEnumerable<IndexIntegritySelection> ReadSelectionAsync(FileStream stream,
+        IntegrityRun check, IntegritySelectionRequest request, [EnumeratorCancellation] CancellationToken cancel)
+    {
+        var ids = request.DifferenceIds;
+        var kinds = request.Kinds;
         using var reader = new StreamReader(stream, leaveOpen: true);
         var summary = check.Summary ?? throw new InvalidDataException("The integrity report has no summary.");
         var differenceCount = summary.GetProperty("differences").GetInt64();
@@ -179,8 +193,10 @@ internal sealed class IndexIntegrityReportWriter : IDisposable
                 : await ReadJsonDifferenceAsync(reader, hasInlineSummary, cancel).ConfigureAwait(false);
             if (difference.DifferenceId != expectedId)
                 throw new InvalidDataException("Invalid integrity difference record.");
-            if (request.SelectsAll || ids.Contains(difference.DifferenceId) || kinds.Contains(difference.Kind))
-                selected.Add(difference);
+            // The controller supplies sorted, distinct difference IDs.
+            if (request.SelectsAll || ids != null && Array.BinarySearch(ids, difference.DifferenceId) >= 0 ||
+                kinds != null && kinds.Contains(difference.Kind))
+                yield return difference;
         }
         if (hasInlineSummary)
         {
@@ -193,9 +209,6 @@ internal sealed class IndexIntegrityReportWriter : IDisposable
         }
         if (csv != null ? !csv.EndOfData : await reader.ReadLineAsync(cancel).ConfigureAwait(false) != null)
             throw new InvalidDataException("The integrity report contains unexpected records.");
-        if (!request.SelectsAll && (selected.Count == 0 || ids.Count > 0 && ids.Count != selected.Count))
-            throw new InvalidIntegritySelectionException();
-        return selected;
     }
 
     private static IndexIntegritySelection ReadCsvDifference(TextFieldParser csv)

@@ -173,7 +173,7 @@ internal sealed class IndexIntegrityFileStore(IWebHostEnvironment environment, I
         if (!File.Exists(path) || run.Summary is not { } summary ||
             !summary.TryGetProperty("selectedDifferences", out var selected))
             return;
-        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var counts = new Dictionary<string, long>(StringComparer.Ordinal);
         var repaired = new HashSet<int>();
         foreach (var line in File.ReadLines(path))
         {
@@ -191,7 +191,7 @@ internal sealed class IndexIntegrityFileStore(IWebHostEnvironment environment, I
                 break; // An interrupted write can leave the last line incomplete.
             }
         }
-        run.Summary = IndexIntegrityWorker.SummarizeRepair(selected.GetInt32(), repaired, counts);
+        run.Summary = IndexIntegrityWorker.SummarizeRepair(selected.GetInt64(), repaired, counts);
     }
 
     public void CleanPreviousChecks(IntegrityRun current)
