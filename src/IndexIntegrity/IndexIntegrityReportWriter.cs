@@ -148,15 +148,19 @@ internal sealed class IndexIntegrityReportWriter : IDisposable
     }
 
     public static async Task<long> ValidateSelectionAsync(FileStream stream,
-        IntegrityRun check, IntegritySelectionRequest request, CancellationToken cancel)
+        IntegrityRun check, IntegritySelectionRequest request, CancellationToken cancel,
+        Action<IndexIntegritySelection>? collect = null)
     {
         if (stream.Length != check.ReportLength)
             throw new InvalidDataException("The integrity report length does not match the saved report length.");
         stream.Position = 0;
 
         long selectedCount = 0;
-        await foreach (var _ in ReadSelectionAsync(stream, check, request, cancel).ConfigureAwait(false))
+        await foreach (var item in ReadSelectionAsync(stream, check, request, cancel).ConfigureAwait(false))
+        {
             selectedCount++;
+            collect?.Invoke(item);
+        }
         if (!request.SelectsAll && (selectedCount == 0 ||
             request.DifferenceIds is { } ids && ids.LongLength != selectedCount))
             throw new InvalidIntegritySelectionException();

@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Channels;
@@ -122,13 +123,21 @@ internal sealed class IndexIntegrityWorker(IndexIntegrityFileStore files, IIndex
     {
         var check = files.Read(run.CheckId, run.CheckId) ?? throw new InvalidDataException("Missing check state.");
         using var report = files.OpenReport(run.CheckId) ?? throw new InvalidDataException("Missing integrity report.");
-        var selectedCount = await IndexIntegrityReportWriter.ValidateSelectionAsync(report.Stream, check, selection, cancel)
+        var versionProvider = provider as IIndexIntegrityVersionRepairProvider;
+        var versionIds = new HashSet<int>();
+        var selectedCount = await IndexIntegrityReportWriter.ValidateSelectionAsync(report.Stream, check, selection,
+            cancel, versionProvider == null ? null : item =>
+            {
+                if (item.RepairVersionId is int id)
+                    versionIds.Add(id);
+            })
             .ConfigureAwait(false);
         var counts = new Dictionary<string, long>(StringComparer.Ordinal);
         var repairedVersions = new HashSet<int>();
+        var committedVersions = 0;
         using var results = new StreamWriter(File.Open(files.RepairPath(run), FileMode.CreateNew, FileAccess.Write,
             FileShare.Read));
-        run.Summary = SummarizeRepair(selectedCount, repairedVersions, counts);
+        run.Summary = SummarizeRepair(selectedCount, 0, counts);
         files.Save(run);
         if (selectedCount == 0)
             return;
@@ -136,7 +145,7 @@ internal sealed class IndexIntegrityWorker(IndexIntegrityFileStore files, IIndex
         Action<IndexIntegrityRepairItem> writeResult = item =>
         {
             counts[item.Status] = counts.GetValueOrDefault(item.Status) + 1;
-            if (item.Status == "repaired" && item.VersionId is int versionId)
+            if (versionProvider == null && item.Status == "repaired" && item.VersionId is int versionId)
                 repairedVersions.Add(versionId);
             results.WriteLine(JsonSerializer.Serialize(item, IndexIntegrityFileStore.Json));
             results.Flush();
@@ -146,11 +155,33 @@ internal sealed class IndexIntegrityWorker(IndexIntegrityFileStore files, IIndex
 
         try
         {
+            if (versionProvider != null)
+            {
+                var versionResults = new Dictionary<int, string>();
+                foreach (var batch in versionIds.Chunk(IndexIntegrityRepairService.BatchSize))
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    var batchResults = await versionProvider.RepairVersionsAsync(work, batch, cancel).ConfigureAwait(false);
+                    foreach (var (id, status) in batchResults)
+                    {
+                        versionResults.Add(id, status);
+                        if (status == "repaired")
+                            committedVersions++;
+                    }
+                    run.Summary = SummarizeRepair(selectedCount, committedVersions, counts);
+                    files.Save(run);
+                }
+
+                await foreach (var item in IndexIntegrityReportWriter.ReadSelectionAsync(report.Stream, check, selection, cancel)
+                    .ConfigureAwait(false))
+                    writeResult(IndexIntegrityRepairService.GetResult(item, versionResults));
+                return;
+            }
+
             await foreach (var item in IndexIntegrityReportWriter.ReadSelectionAsync(report.Stream, check, selection, cancel)
                 .ConfigureAwait(false))
             {
-                if (item.RepairableByVersionId && item.VersionId is int versionId && versionId > 0 &&
-                    repairedVersions.Contains(versionId))
+                if (item.RepairVersionId is int versionId && repairedVersions.Contains(versionId))
                     writeResult(new(item.DifferenceId, versionId, "already_repaired"));
                 else
                     await provider.RepairAsync(work, [item], writeResult, cancel).ConfigureAwait(false);
@@ -158,15 +189,16 @@ internal sealed class IndexIntegrityWorker(IndexIntegrityFileStore files, IIndex
         }
         finally
         {
-            run.Summary = SummarizeRepair(selectedCount, repairedVersions, counts);
+            run.Summary = SummarizeRepair(selectedCount,
+                versionProvider == null ? repairedVersions.Count : committedVersions, counts);
         }
     }
 
-    internal static JsonElement SummarizeRepair(long selected, HashSet<int> repairedVersions,
+    internal static JsonElement SummarizeRepair(long selected, int repairedVersions,
         Dictionary<string, long> counts) => JsonSerializer.SerializeToElement(new
     {
         selectedDifferences = selected,
-        repairedVersions = repairedVersions.Count,
+        repairedVersions,
         countsByStatus = counts
     }, IndexIntegrityFileStore.Json);
 

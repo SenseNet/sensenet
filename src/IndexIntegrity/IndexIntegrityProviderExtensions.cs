@@ -11,6 +11,7 @@ public static class IndexIntegrityProviderExtensions
     {
         services.TryAddSingleton<TimeProvider>(TimeProvider.System);
         services.TryAddSingleton<IndexIntegrityCheckService>();
+        services.TryAddSingleton<IndexIntegrityRepairService>();
         return services.AddSenseNetIndexIntegrityProvider<DefaultIndexIntegrityProvider>();
     }
 

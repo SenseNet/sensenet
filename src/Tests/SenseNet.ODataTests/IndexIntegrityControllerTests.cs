@@ -17,11 +17,16 @@ using Microsoft.VisualBasic.FileIO;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using SenseNet.Configuration;
 using SenseNet.ContentRepository;
+using SenseNet.ContentRepository.InMemory;
+using SenseNet.ContentRepository.Search.Indexing;
 using SenseNet.ContentRepository.Search.Indexing.Integrity;
+using SenseNet.ContentRepository.Storage.Data;
 using SenseNet.Extensions.DependencyInjection;
 using SenseNet.OData;
 using SenseNet.OData.Operations;
 using SenseNet.OData.Operations.IndexIntegrity;
+using SenseNet.Search;
+using SenseNet.Search.Indexing;
 using SenseNet.Search.Indexing.Integrity;
 using Task = System.Threading.Tasks.Task;
 using IoFile = System.IO.File;
@@ -59,10 +64,8 @@ public class IndexIntegrityControllerTests : ODataTestBase
     {
         var provider = Providers.Instance.Services.GetRequiredService<IIndexIntegrityProvider>();
         Assert.IsInstanceOfType<DefaultIndexIntegrityProvider>(provider);
-        Assert.ThrowsException<NotSupportedException>(() =>
-        {
-            _ = provider.RepairAsync(new(string.Empty, () => { }), [], _ => { }, CancellationToken.None);
-        });
+        await Assert.ThrowsExceptionAsync<NotSupportedException>(() =>
+            provider.RepairAsync(new(string.Empty, () => { }), [], _ => { }, CancellationToken.None));
 
         var repair = await RequestAsync(HttpMethods.Post, Route + "Repair",
             body: $$"""{"checkId":"{{Guid.NewGuid():D}}","kinds":"All"}""");
@@ -70,6 +73,77 @@ public class IndexIntegrityControllerTests : ODataTestBase
         Assert.AreEqual("unsupported_operation", Body(repair).GetProperty("error").GetString());
         Assert.AreEqual(0, (await GetRunsAsync()).Length);
     });
+
+    [TestMethod]
+    public Task IndexIntegrity_RepairsDistinctVersionsInSqlBatches()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "sensenet-integrity-test-" + Guid.NewGuid());
+        return ODataTest2Async(services =>
+        {
+            services.AddSingleton<IWebHostEnvironment>(new WebEnvironment { ContentRootPath = root });
+            services.AddSenseNetIndexIntegrityChecker<BatchRepairProvider>(new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Enabled"] = "true",
+                    ["MinimumFreeBytes"] = "0"
+                }).Build());
+        }, async () =>
+        {
+            var services = Providers.Instance.Services;
+            var files = services.GetRequiredService<IndexIntegrityFileStore>();
+            var worker = services.GetRequiredService<IndexIntegrityWorker>();
+            var provider = (BatchRepairProvider)services.GetRequiredService<IIndexIntegrityProvider>();
+            try
+            {
+                await worker.StartAsync(CancellationToken.None);
+                var start = await RequestAsync(HttpMethods.Post, Route + "StartCheck", body: "{}");
+                Assert.AreEqual(202, start.Response.StatusCode, ResponseText(start));
+                var checkId = Body(start).GetProperty("checkId").GetGuid();
+                await WaitForCompletion(files, checkId, checkId);
+
+                var body = $$"""{"checkId":"{{checkId:D}}","kinds":"All"}""";
+                var repair = await RequestAsync(HttpMethods.Post, Route + "Repair", body: body);
+                Assert.AreEqual(202, repair.Response.StatusCode, ResponseText(repair));
+                var repairId = Body(repair).GetProperty("repairId").GetGuid();
+                await WaitForCompletion(files, checkId, repairId);
+
+                CollectionAssert.AreEqual(new[] { 128, 1 }, provider.Reads.Select(batch => batch.Length).ToArray());
+                CollectionAssert.AreEquivalent(Enumerable.Range(1, 129).ToArray(), provider.Reads.SelectMany(x => x).ToArray());
+                Assert.AreEqual(2, provider.Writes.Count);
+                var writes = provider.Writes.SelectMany(batch => batch).ToDictionary(item => item.VersionId);
+                Assert.AreEqual(126, writes.Count);
+                Assert.IsNull(writes[1].Document);
+                Assert.IsNull(writes[2].Document);
+                Assert.AreEqual(6, writes[6].Document!.VersionId);
+
+                var run = files.Read(checkId, repairId)!;
+                Assert.AreEqual(126, run.Summary!.Value.GetProperty("repairedVersions").GetInt32());
+                var results = IoFile.ReadLines(files.RepairPath(run)).Select(line =>
+                    JsonSerializer.Deserialize<IndexIntegrityRepairItem>(line, IndexIntegrityFileStore.Json)!).ToArray();
+                Assert.AreEqual(131, results.Length);
+                CollectionAssert.AreEqual(new[] { 3, 4, 5 }, results.Where(item => item.Status == "invalid_source_document")
+                    .Select(item => item.VersionId!.Value).ToArray());
+                Assert.AreEqual(new IndexIntegrityRepairItem(130, 129, "already_repaired"), results[129]);
+                Assert.AreEqual(new IndexIntegrityRepairItem(131, 129, "manual_review_required"), results[130]);
+
+                provider.FailRead = 4;
+                var failed = await RequestAsync(HttpMethods.Post, Route + "Repair", body: body);
+                Assert.AreEqual(202, failed.Response.StatusCode, ResponseText(failed));
+                var failedId = Body(failed).GetProperty("repairId").GetGuid();
+                await WaitForCompletion(files, checkId, failedId, expectedStatus: "failed");
+                Assert.AreEqual(4, provider.Reads.Count);
+                Assert.AreEqual(3, provider.Writes.Count);
+                Assert.AreEqual(provider.Writes[2].Length,
+                    files.Read(checkId, failedId)!.Summary!.Value.GetProperty("repairedVersions").GetInt32());
+            }
+            finally
+            {
+                await worker.StopAsync(CancellationToken.None);
+                if (Directory.Exists(root))
+                    Directory.Delete(root, recursive: true);
+            }
+        });
+    }
 
     [TestMethod]
     public Task IndexIntegrity_ReportsRepairsAndRetiresPreviousCheck()
@@ -407,6 +481,72 @@ public class IndexIntegrityControllerTests : ODataTestBase
         public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
         public string WebRootPath { get; set; } = string.Empty;
         public IFileProvider WebRootFileProvider { get; set; } = new NullFileProvider();
+    }
+
+    private sealed class BatchRepairProvider : InMemoryDataProvider, IIndexIntegrityProvider,
+        IIndexIntegrityVersionRepairProvider, IIndexIntegrityWriter
+    {
+        public List<int[]> Reads { get; } = new();
+        public List<IndexIntegrityUpdate[]> Writes { get; } = new();
+        public int FailRead { get; set; }
+        public string ProviderId => "batch-fake";
+        public int RepairFormatVersion => 1;
+        public IndexIntegrityCapabilities GetCapabilities() => new(true, true, "batch-test-index");
+
+        public System.Threading.Tasks.Task<IndexIntegrityCheckResult> CheckAsync(IndexIntegrityWork work,
+            Action<Difference> report, CancellationToken cancellationToken)
+        {
+            for (var id = 1; id <= 129; id++)
+                report(new(DifferenceKind.NotInIndex, id));
+            report(new(DifferenceKind.DifferentNodeTimestamp, 129, Field: "NodeTimestamp"));
+            report(new(DifferenceKind.MissingField, 129, Field: "VersionId"));
+            var utc = DateTimeOffset.UtcNow;
+            var phase = new IndexIntegrityPhase(utc, utc, 0, utc);
+            return Task.FromResult(new IndexIntegrityCheckResult(new(129, 0, 0), 129, 2, 3, 2, [],
+                phase, phase, phase));
+        }
+
+        public Task RepairAsync(IndexIntegrityWork work, IReadOnlyList<IndexIntegritySelection> selection,
+            Action<IndexIntegrityRepairItem> report, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public System.Threading.Tasks.Task<IReadOnlyDictionary<int, string>> RepairVersionsAsync(IndexIntegrityWork work,
+            IReadOnlyCollection<int> versionIds, CancellationToken cancellationToken) =>
+            new IndexIntegrityRepairService(new DataStore(this, NullLogger<DataStore>.Instance))
+                .RepairAsync((IndexManager)Providers.Instance.IndexManager, this, versionIds, cancellationToken);
+
+        public override System.Threading.Tasks.Task<IEnumerable<IndexDocumentData>> LoadIndexDocumentsAsync(
+            IEnumerable<int> versionIds, CancellationToken cancellationToken)
+        {
+            var ids = versionIds.ToArray();
+            Reads.Add(ids);
+            if (Reads.Count == FailRead)
+                throw new IOException("SQL read failed.");
+
+            var excludedType = Providers.Instance.IndexManager.GetNotIndexedNodeTypes().First();
+            return Task.FromResult<IEnumerable<IndexDocumentData>>(ids.Where(id => id != 1).Select(id =>
+            {
+                var document = new IndexDocument
+                {
+                    new IndexField(IndexFieldName.NodeId, id, IndexingMode.AnalyzedNoNorms, IndexStoringMode.Yes,
+                        IndexTermVector.No),
+                    new IndexField(IndexFieldName.VersionId, id, IndexingMode.AnalyzedNoNorms, IndexStoringMode.Yes,
+                        IndexTermVector.No)
+                };
+                if (id == 4)
+                    document.Add(new IndexField(IndexFieldName.VersionId, "invalid", IndexingMode.NotAnalyzed,
+                        IndexStoringMode.Yes, IndexTermVector.No));
+                return new IndexDocumentData(id is 3 or 5 ? null! : document, id == 3 ? "[" : null!)
+                {
+                    VersionId = id,
+                    NodeId = id,
+                    NodeTypeId = id == 2 ? excludedType : 0,
+                    Path = $"/Root/Contents/{id}"
+                };
+            }).ToArray());
+        }
+
+        public void ApplyIntegrityRepairs(IReadOnlyList<IndexIntegrityUpdate> updates, CancellationToken cancellationToken) =>
+            Writes.Add(updates.ToArray());
     }
 
     private sealed class FakeProvider : IIndexIntegrityProvider

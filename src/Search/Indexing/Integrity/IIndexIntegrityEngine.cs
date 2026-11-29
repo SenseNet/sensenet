@@ -16,6 +16,12 @@ public interface IIndexIntegrityEngine
         CancellationToken cancellationToken);
 }
 
+/// <summary>Applies and commits a batch of integrity updates by VersionId.</summary>
+public interface IIndexIntegrityWriter
+{
+    void ApplyIntegrityRepairs(IReadOnlyList<IndexIntegrityUpdate> updates, CancellationToken cancellationToken);
+}
+
 public interface IIndexIntegrityReader : IDisposable
 {
     long CommitVersion { get; }

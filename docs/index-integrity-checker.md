@@ -26,7 +26,7 @@ The operations are available on the repository root to sensenet administrators. 
 | `POST /OData.svc/('Root')/IndexIntegrity/StartCheck` | Queues a full check. Send an empty body or `{}`. The response includes the check ID and a `Location` header for status polling. |
 | `GET /OData.svc/('Root')/IndexIntegrity/GetRuns` | Lists retained checks and their repairs, newest first. Each check includes `checkId`, status, start time, duration, and a `repairs` array with the same details for each `repairId`. |
 | `GET /OData.svc/('Root')/IndexIntegrity/GetReport?checkId={checkId}` | Downloads the completed comparison report. Add `&view=status` for JSON status and `&repairId={repairId}` for repair status. An unfinished download returns `202` with `Retry-After`. |
-| `POST /OData.svc/('Root')/IndexIntegrity/Repair` | The default provider returns `501` with `unsupported_operation`. A repair-capable provider accepts `{"checkId":"{checkId}","differenceIds":[1,5]}` or `{"checkId":"{checkId}","kinds":["NotInIndex"]}`. The `Location` header of an accepted repair includes the repair ID. |
+| `POST /OData.svc/('Root')/IndexIntegrity/Repair` | Queues a repair for `{"checkId":"{checkId}","differenceIds":[1,5]}` or `{"checkId":"{checkId}","kinds":["NotInIndex"]}`. The `Location` header includes the repair ID. |
 
 Send `{"checkId":"{checkId}","kinds":"All"}` to select every difference in the report. The keyword is case-insensitive and can also be the sole value in the `kinds` array. An empty report completes with zero selected differences.
 
@@ -52,10 +52,12 @@ Files are stored under the webapp content root in `App_Data/index-integrity-chec
 
 Retained repair runs remain available through `GetRuns` and `GetReport?view=status`. Each run keeps its status and JSONL results under its own `repairId` for as long as its check is retained.
 
-For a repair-capable provider, the worker validates the report and selection, then reads one selected difference at a time and writes its result to the repair JSONL file. Once the provider successfully repairs a `VersionId`, later repairable differences for that version in the same run receive `already_repaired`. A stopped or failed repair can have completed earlier repairs. Repair requires the saved provider identifier and repair format version to match the active provider.
+The default provider repairs each selected, identifiable `VersionId` once. It reads the current SQL documents in batches of up to 128 versions. The writer upserts valid documents and deletes versions that are absent from SQL or excluded from indexing. An indexable version with a missing or malformed source document receives `invalid_source_document`. The writer commits each batch of updates once and preserves the indexing activity checkpoint.
+
+The worker validates the report and selection before the first write. It saves the committed version count after each batch, then streams the report again to write an outcome for each selected difference. The first repairable difference for a successfully repaired version receives `repaired`. Later repairable differences for that version receive `already_repaired`. A stopped or failed repair can have committed earlier batches. Repair requires the saved provider identifier and repair format version to match the active provider.
 
 When a provider repairs a running index, a repository write can occur after it reads the SQL source. For example, a repair can add a version to Lucene after SQL has deleted that version, while the deletion is still pending in the indexing queue. The index can remain stale if normal indexing fails to apply the deletion.
 
 ## Building across the two repositories
 
-The TokenAuth host uses the integrity capability in `SenseNet.Search.Lucene29.Local` 7.6.0-alpha-1.2. Before the packages are published, add a local NuGet source and build `SenseNet.Search` 2.6.0-alpha-1.2 into it. Restore and build the Lucene Local project in `sn-search-lucene29` with the same source, then build the webapp with those packages.
+The SQL webapps use the writer capability in `SenseNet.Search.Lucene29.Local` 7.6.0-alpha-1.2 for repair. Before the packages are published, add a local NuGet source and build `SenseNet.Search` 2.6.0-alpha-1.2 into it. Restore and build the Lucene Local project in `sn-search-lucene29` with the same source, then build the webapp with those packages.

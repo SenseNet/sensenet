@@ -21,6 +21,12 @@ public interface IIndexIntegrityProvider
         Action<IndexIntegrityRepairItem> report, CancellationToken cancellationToken);
 }
 
+internal interface IIndexIntegrityVersionRepairProvider
+{
+    Task<IReadOnlyDictionary<int, string>> RepairVersionsAsync(IndexIntegrityWork work,
+        IReadOnlyCollection<int> versionIds, CancellationToken cancellationToken);
+}
+
 public sealed record IndexIntegrityCapabilities(bool CanCheck, bool CanRepair, string SourceId);
 public sealed record IndexIntegrityWork(string ScratchDirectory, Action CheckCapacity);
 public sealed record IndexIntegrityPhase(DateTimeOffset StartedAtUtc, DateTimeOffset FinishedAtUtc,
@@ -30,6 +36,9 @@ public sealed record IndexIntegrityCheckResult(CheckCounts Counts, long Differen
     IndexIntegrityPhase DatabaseExport, IndexIntegrityPhase IndexExport, IndexIntegrityPhase Comparison);
 
 public sealed record IndexIntegritySelection(long DifferenceId, DifferenceKind Kind, int? VersionId,
-    string? Field, bool RepairableByVersionId);
+    string? Field, bool RepairableByVersionId)
+{
+    internal int? RepairVersionId => RepairableByVersionId && VersionId is > 0 ? VersionId : null;
+}
 
 public sealed record IndexIntegrityRepairItem(long DifferenceId, int? VersionId, string Status);

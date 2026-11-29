@@ -190,7 +190,8 @@ internal sealed class IndexIntegrityFileStore(IWebHostEnvironment environment, I
                 break; // An interrupted write can leave the last line incomplete.
             }
         }
-        run.Summary = IndexIntegrityWorker.SummarizeRepair(selected.GetInt64(), repaired, counts);
+        var previouslySaved = summary.GetProperty("repairedVersions").GetInt32();
+        run.Summary = IndexIntegrityWorker.SummarizeRepair(selected.GetInt64(), Math.Max(previouslySaved, repaired.Count), counts);
     }
 
     public void CleanPreviousChecks(IntegrityRun current)
