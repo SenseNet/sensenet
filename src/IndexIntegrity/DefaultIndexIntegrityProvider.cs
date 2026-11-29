@@ -13,7 +13,7 @@ using SenseNet.Search.Indexing.Integrity;
 namespace SenseNet.ContentRepository.Search.Indexing.Integrity;
 
 internal sealed class DefaultIndexIntegrityProvider(IDataStore dataStore, IIndexManager indexManager,
-    IndexIntegrityCheckService checker, IndexIntegrityRepairService repairer) : IIndexIntegrityProvider
+    IndexIntegrityCheckService checker) : IIndexIntegrityProvider
 {
     public string ProviderId => "sensenet.mssql.lucene29-local";
     public int RepairFormatVersion => 1;
@@ -26,7 +26,7 @@ internal sealed class DefaultIndexIntegrityProvider(IDataStore dataStore, IIndex
 
         var source = $"{dataSource.IntegrityDatabaseIdentity}\n{engine.IndexIdentity}";
         var sourceId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source)));
-        return new(indexManager.Running, indexManager.Running && indexManager is IndexManager, sourceId);
+        return new(indexManager.Running, false, sourceId);
     }
 
     public async Task<IndexIntegrityCheckResult> CheckAsync(IndexIntegrityWork work, Action<Difference> report,
@@ -37,12 +37,7 @@ internal sealed class DefaultIndexIntegrityProvider(IDataStore dataStore, IIndex
             (IIndexIntegrityEngine)indexManager.IndexingEngine, work, report, cancellationToken).ConfigureAwait(false);
     }
 
-    public async STT.Task RepairAsync(IndexIntegrityWork work, IReadOnlyList<IndexIntegritySelection> selection,
-        Action<IndexIntegrityRepairItem> report, CancellationToken cancellationToken)
-    {
-        using var account = new SystemAccount();
-        await repairer.RepairAsync((IIndexIntegrityDataSource)dataStore.DataProvider,
-            (IIndexIntegrityEngine)indexManager.IndexingEngine, (IndexManager)indexManager,
-            work, selection, report, cancellationToken).ConfigureAwait(false);
-    }
+    public STT.Task RepairAsync(IndexIntegrityWork work, IReadOnlyList<IndexIntegritySelection> selection,
+        Action<IndexIntegrityRepairItem> report, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("The default index integrity provider does not support repair.");
 }

@@ -50,6 +50,29 @@ public class IndexIntegrityControllerTests : ODataTestBase
     }
 
     [TestMethod]
+    public Task IndexIntegrity_DefaultProviderRejectsRepair() => ODataTest2Async(services =>
+    {
+        var root = Path.Combine(Path.GetTempPath(), "sensenet-integrity-test-" + Guid.NewGuid());
+        services.AddSingleton<IWebHostEnvironment>(new WebEnvironment { ContentRootPath = root });
+        services.AddSenseNetIndexIntegrityChecker(new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Enabled"] = "true" }).Build());
+    }, async () =>
+    {
+        var provider = Providers.Instance.Services.GetRequiredService<IIndexIntegrityProvider>();
+        Assert.IsInstanceOfType<DefaultIndexIntegrityProvider>(provider);
+        Assert.ThrowsException<NotSupportedException>(() =>
+        {
+            _ = provider.RepairAsync(new(string.Empty, () => { }), [], _ => { }, CancellationToken.None);
+        });
+
+        var repair = await RequestAsync(HttpMethods.Post, Route + "Repair",
+            body: $$"""{"checkId":"{{Guid.NewGuid():D}}","kinds":"All"}""");
+        Assert.AreEqual(501, repair.Response.StatusCode, ResponseText(repair));
+        Assert.AreEqual("unsupported_operation", Body(repair).GetProperty("error").GetString());
+        Assert.AreEqual(0, (await GetRunsAsync()).Length);
+    });
+
+    [TestMethod]
     public Task IndexIntegrity_ReportsRepairsAndRetiresPreviousCheck()
     {
         var root = Path.Combine(Path.GetTempPath(), "sensenet-integrity-test-" + Guid.NewGuid());

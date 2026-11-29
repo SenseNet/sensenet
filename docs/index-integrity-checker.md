@@ -1,6 +1,6 @@
 # Index integrity checker
 
-The SQL TokenAuth webapp can compare its SQL Server repository with its local Lucene 2.9 index and repair selected versions. The default provider uses the local writer in the application instance that owns the index. SQL Server must allow snapshot isolation for the check. Keep the index files on a filesystem supported by the local Lucene engine.
+The SQL TokenAuth webapp can compare its SQL Server repository with its local Lucene 2.9 index. The default provider reads a committed index snapshot in the application instance that owns the index. SQL Server must allow snapshot isolation for the check. Keep the index files on a filesystem supported by the local Lucene engine.
 
 Enable the checker in the host configuration and restart the webapp.
 
@@ -26,7 +26,7 @@ The operations are available on the repository root to sensenet administrators. 
 | `POST /OData.svc/('Root')/IndexIntegrity/StartCheck` | Queues a full check. Send an empty body or `{}`. The response includes the check ID and a `Location` header for status polling. |
 | `GET /OData.svc/('Root')/IndexIntegrity/GetRuns` | Lists retained checks and their repairs, newest first. Each check includes `checkId`, status, start time, duration, and a `repairs` array with the same details for each `repairId`. |
 | `GET /OData.svc/('Root')/IndexIntegrity/GetReport?checkId={checkId}` | Downloads the completed comparison report. Add `&view=status` for JSON status and `&repairId={repairId}` for repair status. An unfinished download returns `202` with `Retry-After`. |
-| `POST /OData.svc/('Root')/IndexIntegrity/Repair` | Queues a repair for `{"checkId":"{checkId}","differenceIds":[1,5]}` or `{"checkId":"{checkId}","kinds":["NotInIndex"]}`. The `Location` header includes the repair ID. |
+| `POST /OData.svc/('Root')/IndexIntegrity/Repair` | The default provider returns `501` with `unsupported_operation`. A repair-capable provider accepts `{"checkId":"{checkId}","differenceIds":[1,5]}` or `{"checkId":"{checkId}","kinds":["NotInIndex"]}`. The `Location` header of an accepted repair includes the repair ID. |
 
 Send `{"checkId":"{checkId}","kinds":"All"}` to select every difference in the report. The keyword is case-insensitive and can also be the sole value in the `kinds` array. An empty report completes with zero selected differences.
 
@@ -36,7 +36,7 @@ The POSTs accept an optional `Idempotency-Key` while the original run is retaine
 
 ## Report and storage
 
-Schema version 3 writes `comparison.csv` in UTF-8 with comma-separated columns and one record per detected difference. The file includes the header even when there are no differences. Missing values are empty cells. The check summary is saved as `summary.json` in the same directory and is also available in the `summary` property of `GetReport?checkId={checkId}&view=status`. Retained JSONL reports from schema versions 1 and 2 remain available for download and repair.
+Schema version 3 writes `comparison.csv` in UTF-8 with comma-separated columns and one record per detected difference. The file includes the header even when there are no differences. Missing values are empty cells. The check summary is saved as `summary.json` in the same directory and is also available in the `summary` property of `GetReport?checkId={checkId}&view=status`. Retained JSONL reports from schema versions 1 and 2 remain available for download and for compatible repair-capable providers.
 
 ```csv
 differenceId,kind,versionId,nodeId,field,expected,actual,repairableByVersionId,nodeModificationDateUtc,versionModificationDateUtc,sqlNodeTimestamp,sqlVersionTimestamp,indexNodeTimestamp,indexVersionTimestamp
@@ -50,11 +50,11 @@ Files are stored under the webapp content root in `App_Data/index-integrity-chec
 
 ## Repair behavior
 
-The default provider reloads the selected version's current SQL and Lucene data. It updates or deletes by the indexed `VersionId` using the running writer and preserves the existing index activity checkpoint. Missing and ambiguous version identifiers require manual review. A change that has already been indexed is reported as resolved. A competing write can produce a retryable conflict. The status reports how many selected items were repaired, resolved, changed, in conflict, or require attention.
+Retained repair runs remain available through `GetRuns` and `GetReport?view=status`. Each run keeps its status and JSONL results under its own `repairId` for as long as its check is retained.
 
-Normal repository writes and indexing continue during repair. The writer checks its Lucene revision before applying a repair. A SQL change after the repair reads the source can still go undetected while its indexing activity is pending. For example, a repair can add a version to Lucene after that version has been deleted in SQL. The repair can report `repaired` even if the indexed document is stale. Successful processing of the normal indexing activity typically corrects the index. The discrepancy can persist if that activity fails to apply the change.
+For a repair-capable provider, the worker validates the report and selection, then reads one selected difference at a time and writes its result to the repair JSONL file. Once the provider successfully repairs a `VersionId`, later repairable differences for that version in the same run receive `already_repaired`. A stopped or failed repair can have completed earlier repairs. Repair requires the saved provider identifier and repair format version to match the active provider.
 
-The worker validates the report and selection before applying any repairs. It then reads one selected difference at a time and writes its result to the repair JSONL file. Once the provider successfully repairs a `VersionId`, later repairable differences for that version in the same run receive `already_repaired`. A stopped or failed repair can have completed earlier repairs. Submitting a new repair rereads the current state. Each repair keeps its status and JSONL results under its own `repairId` for as long as its check is retained, including after subsequent repairs. A saved report may still be downloaded after a compatible host change, and repair requires the saved provider identifier and repair format version to match the active provider.
+When a provider repairs a running index, a repository write can occur after it reads the SQL source. For example, a repair can add a version to Lucene after SQL has deleted that version, while the deletion is still pending in the indexing queue. The index can remain stale if normal indexing fails to apply the deletion.
 
 ## Building across the two repositories
 
