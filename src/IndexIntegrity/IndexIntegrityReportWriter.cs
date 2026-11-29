@@ -5,7 +5,6 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -151,9 +150,8 @@ internal sealed class IndexIntegrityReportWriter : IDisposable
     public static async Task<long> ValidateSelectionAsync(FileStream stream,
         IntegrityRun check, IntegritySelectionRequest request, CancellationToken cancel)
     {
-        if (stream.Length != check.ReportLength ||
-            Convert.ToHexString(await SHA256.HashDataAsync(stream, cancel).ConfigureAwait(false)) != check.ReportHash)
-            throw new InvalidDataException("The integrity report was modified.");
+        if (stream.Length != check.ReportLength)
+            throw new InvalidDataException("The integrity report length does not match the saved report length.");
         stream.Position = 0;
 
         long selectedCount = 0;

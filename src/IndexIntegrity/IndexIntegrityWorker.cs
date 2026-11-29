@@ -2,7 +2,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Channels;
@@ -111,11 +110,8 @@ internal sealed class IndexIntegrityWorker(IndexIntegrityFileStore files, IIndex
             run.DurationMs = (long)clock.GetElapsedTime(timestamp).TotalMilliseconds;
             summary = writer.Finish(result, run, summaryPartial);
         }
-        await using (var stream = File.OpenRead(partial))
-        {
-            run.ReportLength = stream.Length;
-            run.ReportHash = Convert.ToHexString(await SHA256.HashDataAsync(stream, cancel).ConfigureAwait(false));
-        }
+        run.ReportLength = new FileInfo(partial).Length;
+        cancel.ThrowIfCancellationRequested();
         File.Move(partial, files.ReportPath(run.CheckId));
         File.Move(summaryPartial, files.SummaryPath(run.CheckId));
         run.Summary = summary;

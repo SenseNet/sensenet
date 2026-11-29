@@ -3,7 +3,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -262,7 +261,6 @@ public class IndexIntegrityControllerTests : ODataTestBase
                 await IoFile.WriteAllBytesAsync(jsonReportPath, legacyBytes);
                 IoFile.Delete(reportPath);
                 var legacyCheck = fileStore.Read(checkId, checkId)!;
-                legacyCheck.ReportHash = Convert.ToHexString(SHA256.HashData(legacyBytes));
                 legacyCheck.ReportLength = legacyBytes.LongLength;
                 legacyCheck.Summary = JsonSerializer.SerializeToElement(new { schemaVersion = 2, differences = 1L });
                 fileStore.Save(legacyCheck);

@@ -20,7 +20,6 @@ internal sealed record IntegrityRun(Guid CheckId, Guid Id, string SourceId, stri
     public DateTimeOffset? FinishedAtUtc { get; set; }
     public long? DurationMs { get; set; }
     public string? Error { get; set; }
-    public string? ReportHash { get; set; }
     public long? ReportLength { get; set; }
     public JsonElement? Summary { get; set; }
     public bool IsRepair => CheckId != Id;
