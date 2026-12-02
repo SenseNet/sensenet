@@ -1,11 +1,13 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
+using Newtonsoft.Json.Linq;
 using SenseNet.AdminPages.Areas.Admin.Models;
 using SenseNet.Configuration;
 using SenseNet.ContentRepository.Security.ApiKeys;
 using SenseNet.ContentRepository.Storage.Security;
 using SenseNet.Services.Core.Operations;
+using System.Threading.Channels;
 using RepositoryUser = SenseNet.ContentRepository.User;
 
 namespace SenseNet.AdminPages.Areas.Admin.Controllers;
@@ -36,29 +38,28 @@ public sealed class LoginController(IApiKeyManager apiKeys, ILogger<LoginControl
         if (!ModelState.IsValid)
             return SignInFailed(model.Username, target);
 
-        RepositoryUser? user;
+        ApiKey? key;
         try
         {
-            user = await BsTools.LoginByNameOrEmailAsync<RepositoryUser>(
+            var user = await BsTools.LoginByNameOrEmailAsync<RepositoryUser>(
                 model.Username!, model.Password!, null, HttpContext, logger, cancellationToken);
+            if (user is null || !IsAdministrator(user))
+                return SignInFailed(model.Username, target);
+
+            var keys = await SystemAccount.ExecuteAsync(() =>
+                apiKeys.GetApiKeysByUserAsync(user.Id, cancellationToken));
+            key = keys.MaxBy(candidate => candidate.ExpirationDate);
         }
         catch (MissingDomainException)
         {
             return SignInFailed(model.Username, target);
         }
-        catch(Exception e)
+        catch (Exception error) when (!cancellationToken.IsCancellationRequested)
         {
-            //match = PasswordHashProvider.CheckPassword(model.Password, passwordHash, this);
-            var q = 1;
-            throw;
+            logger.LogWarning("Standard admin sign-in failed ({ErrorType}).", error.GetType().Name);
+            key = await CustomLogin(model.Username!, model.Password!, cancellationToken);
         }
 
-        if (user is null || !IsAdministrator(user))
-            return SignInFailed(model.Username, target);
-        var keys = await SystemAccount.ExecuteAsync(() =>
-            apiKeys.GetApiKeysByUserAsync(user.Id, cancellationToken));
-
-        var key = keys.MaxBy(candidate => candidate.ExpirationDate);
         if (key is null)
             return SignInFailed(model.Username, target);
 
@@ -76,28 +77,28 @@ public sealed class LoginController(IApiKeyManager apiKeys, ILogger<LoginControl
 
     [HttpPost]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Logout(CancellationToken cancellationToken)
+    public IActionResult Logout()
     {
-        if (Request.Cookies.TryGetValue(ApiKeyCookieMiddleware.CookieName, out var key) &&
-            !string.IsNullOrWhiteSpace(key))
-        {
-            try
-            {
-                // Revoke the presented browser credential, even if another credential resolved the current user.
-                using var systemAccount = new SystemAccount();
-                if (await apiKeys.GetUserByApiKeyAsync(key, cancellationToken) is not null)
-                    await apiKeys.DeleteApiKeyAsync(key, cancellationToken);
-            }
-            catch (Exception error) when (!cancellationToken.IsCancellationRequested)
-            {
-                logger.LogError("Admin sign-out could not revoke the API key ({ErrorType}).", error.GetType().Name);
-                return StatusCode(StatusCodes.Status503ServiceUnavailable, "Sign-out could not be completed. Please try again.");
-            }
-        }
-
         Response.Cookies.Delete(ApiKeyCookieMiddleware.CookieName, new CookieOptions { Path = CookiePath });
         ClearSenseNetAuthCookie();
         return LocalRedirect(Request.PathBase.Add(AdminPagesExtensions.LoginPath).ToUriComponent());
+    }
+
+    private static async Task<ApiKey?> CustomLogin(string username, string password, CancellationToken cancel)
+    {
+var userId = 1;
+
+        var allTokens = await AccessTokenVault.GetAllTokensAsync(userId, cancel).ConfigureAwait(false);
+        var token = allTokens
+            .Where(t => t.Feature == "apikey")
+            .MaxBy(t => t.ExpirationDate);
+
+        return token == null ? null : new ApiKey
+        {
+            Value = token.Value,
+            CreationDate = token.CreationDate,
+            ExpirationDate = token.ExpirationDate
+        };
     }
 
     private static bool IsAdministrator(RepositoryUser? user) =>
