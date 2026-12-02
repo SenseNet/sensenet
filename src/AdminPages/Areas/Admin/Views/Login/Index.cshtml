@@ -1,0 +1,20 @@
+@model SenseNet.AdminPages.Areas.Admin.Models.AdminLoginModel
+@{
+    ViewData["Title"] = "Sign in";
+}
+
+<section class="panel login" aria-labelledby="login-heading">
+    <h1 id="login-heading">Sign in</h1>
+    @if (Model.Error != null)
+    {
+        <p class="error" role="alert">@Model.Error</p>
+    }
+    <form method="post" asp-route="SenseNetAdminLogin">
+        <input asp-for="ReturnUrl" type="hidden" />
+        <label asp-for="Username">Username</label>
+        <input asp-for="Username" autocomplete="username" maxlength="256" required />
+        <label asp-for="Password">Password</label>
+        <input asp-for="Password" type="password" autocomplete="current-password" maxlength="4096" required />
+        <button type="submit">Sign in</button>
+    </form>
+</section>

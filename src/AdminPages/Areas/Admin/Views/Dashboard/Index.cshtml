@@ -1,0 +1,17 @@
+@model string
+@{
+    ViewData["Title"] = "Dashboard";
+}
+
+<h1>Dashboard</h1>
+<section class="panel" aria-labelledby="account-heading">
+    <h2 id="account-heading">Signed in as</h2>
+    <p>@Model</p>
+</section>
+<nav class="panel demo-links" aria-labelledby="demo-heading">
+    <h2 id="demo-heading">Demo pages</h2>
+    <ul>
+        <li><a asp-route="SenseNetAdminQueryDemo" asp-route-message="Hello from the dashboard">Query string demo</a></li>
+        <li><a asp-route="SenseNetAdminCalculator">Addition demo</a></li>
+    </ul>
+</nav>

@@ -1,0 +1,16 @@
+@model string
+@{
+    ViewData["Title"] = "Query string demo";
+}
+
+<h1>Query string demo</h1>
+<section class="panel demo-panel">
+    <form method="get" asp-route="SenseNetAdminQueryDemo">
+        <label for="message">Message</label>
+        <input id="message" name="message" value="@Model" />
+        <button type="submit">Show message</button>
+    </form>
+    <p>Value of <code>message</code> in the URL</p>
+    <output for="message" class="demo-output">@Model</output>
+</section>
+<p><a asp-route="SenseNetAdminDashboard">Back to dashboard</a></p>

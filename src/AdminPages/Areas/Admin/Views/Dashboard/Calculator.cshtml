@@ -1,0 +1,24 @@
+@model SenseNet.AdminPages.Areas.Admin.Models.AdminCalculatorModel
+@{
+    ViewData["Title"] = "Addition demo";
+}
+
+<h1>Addition demo</h1>
+<section class="panel demo-panel">
+    <form method="get" asp-route="SenseNetAdminCalculator">
+        <label for="left">First number</label>
+        <input id="left" name="left" type="number" step="1" value="@Model.Left" required />
+        <label for="right">Second number</label>
+        <input id="right" name="right" type="number" step="1" value="@Model.Right" required />
+        <button type="submit">Add</button>
+    </form>
+    @if (ViewData.ModelState.IsValid)
+    {
+        <p>Result <strong><output for="left right">@Model.Sum</output></strong></p>
+    }
+    else
+    {
+        <p class="error" role="alert">Enter two whole numbers from −2,147,483,648 to 2,147,483,647.</p>
+    }
+</section>
+<p><a asp-route="SenseNetAdminDashboard">Back to dashboard</a></p>

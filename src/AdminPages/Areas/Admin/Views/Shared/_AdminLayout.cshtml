@@ -1,0 +1,33 @@
+@using RepositoryUser = SenseNet.ContentRepository.User
+@using SenseNet.Configuration
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>@ViewData["Title"] · sensenet</title>
+    <link rel="stylesheet" href="~/admin/assets/admin.css" />
+</head>
+<body>
+    <header class="topbar">
+        <div class="topbar-inner">
+            <a class="brand" asp-route="SenseNetAdminDashboard">sensenet <span>Administration</span></a>
+            @if (RepositoryUser.Current.Id != Identifiers.VisitorUserId)
+            {
+                var username = RepositoryUser.Current.Username;
+                <details class="account-menu">
+                    <summary title="@username"><span>@username</span></summary>
+                    <div class="account-menu-items">
+                        <form method="post" asp-route="SenseNetAdminLogout">
+                            <button type="submit">Logout</button>
+                        </form>
+                    </div>
+                </details>
+            }
+        </div>
+    </header>
+    <main class="page">
+        @RenderBody()
+    </main>
+</body>
+</html>
