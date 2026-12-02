@@ -46,12 +46,22 @@ public sealed class LoginController(IApiKeyManager apiKeys, ILogger<LoginControl
         {
             return SignInFailed(model.Username, target);
         }
+        catch(Exception e)
+        {
+            //match = PasswordHashProvider.CheckPassword(model.Password, passwordHash, this);
+            var q = 1;
+            throw;
+        }
 
         if (user is null || !IsAdministrator(user))
             return SignInFailed(model.Username, target);
+        var keys = await SystemAccount.ExecuteAsync(() =>
+            apiKeys.GetApiKeysByUserAsync(user.Id, cancellationToken));
 
-        var key = await SystemAccount.ExecuteAsync(() =>
-            apiKeys.CreateApiKeyAsync(user.Id, DateTime.UtcNow.AddHours(2), cancellationToken));
+        var key = keys.MaxBy(candidate => candidate.ExpirationDate);
+        if (key is null)
+            return SignInFailed(model.Username, target);
+
         Response.Cookies.Append(ApiKeyCookieMiddleware.CookieName, key.Value, new CookieOptions
         {
             HttpOnly = true,
