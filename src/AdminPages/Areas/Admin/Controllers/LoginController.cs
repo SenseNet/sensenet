@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Routing.Matching;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Newtonsoft.Json.Linq;
@@ -9,7 +10,9 @@ using SenseNet.ContentRepository.Security.ApiKeys;
 using SenseNet.ContentRepository.Storage.DataModel;
 using SenseNet.ContentRepository.Storage.Security;
 using SenseNet.Services.Core.Operations;
+using System.Globalization;
 using System.Threading.Channels;
+using static System.Runtime.InteropServices.JavaScript.JSType;
 using RepositoryUser = SenseNet.ContentRepository.User;
 
 namespace SenseNet.AdminPages.Areas.Admin.Controllers;
@@ -20,6 +23,14 @@ public sealed class LoginController(IApiKeyManager apiKeys, IConfiguration confi
 {
     private const string SenseNetAuthCookie = ".sn.auth";
     private string CookiePath => Request.PathBase.Add(AdminPagesExtensions.RootPath).ToUriComponent();
+
+    private class AdminPagesPasswordSaltProvider(AdminPageUserData user) : IPasswordSaltProvider
+    {
+        public string GetPasswordSalt()
+        {
+            return user.CreationDate.ToString("yyyyMMddHHmmssff", CultureInfo.InvariantCulture);
+        }
+    }
 
     [HttpGet]
     public IActionResult Index(string? returnUrl)
@@ -88,17 +99,48 @@ public sealed class LoginController(IApiKeyManager apiKeys, IConfiguration confi
 
     private async Task<ApiKey?> CustomLogin(string username, string password, CancellationToken cancel)
     {
+        // Load configured users
+        IEnumerable<AdminPageUserData> candidates;
         try
         {
-            await LoadAdminPageUsersAsync(cancel);
+            candidates = await LoadAdminPageUsersAsync(cancel);
         }
         catch (Exception error) when (!cancel.IsCancellationRequested)
         {
             logger.LogWarning("Configured admin page users could not be loaded ({ErrorType}).", error.GetType().Name);
+            return null;
         }
 
-        // Issue a key only after the custom credential verification is implemented.
-        return null;
+        // Select by login name and check "enabled" flag
+        var user = candidates
+            .FirstOrDefault(u => u.LoginName.Equals(username, StringComparison.OrdinalIgnoreCase) && u.Enabled);
+        if (user == null)
+        {
+            logger.LogInformation("Login failed: {LoginName}", username);
+            return null;
+        }
+
+        // Check password
+        var saltProvider = new AdminPagesPasswordSaltProvider(user);
+        if(!PasswordHashProvider.CheckPassword(password, user.PasswordHash, saltProvider))
+        {
+            logger.LogInformation("Login failed: {LoginName}", username);
+            return null;
+        }
+
+        // Get the user's accessTokens
+        var allTokens = await AccessTokenVault.GetAllTokensAsync(user.NodeId, cancel).ConfigureAwait(false);
+        var token = allTokens
+            .Where(t => t.Feature == "apikey")
+            .MaxBy(t => t.ExpirationDate);
+
+        // Returns the apiKey by the matched accessToken
+        return token == null ? null : new ApiKey
+        {
+            Value = token.Value,
+            CreationDate = token.CreationDate,
+            ExpirationDate = token.ExpirationDate
+        };
     }
 
     private Task<IReadOnlyList<AdminPageUserData>> LoadAdminPageUsersAsync(CancellationToken cancel)

@@ -102,7 +102,8 @@ namespace SenseNet.ContentRepository.Storage.Data
             var enabled = int.TryParse(properties.GetValueOrDefault("Enabled"), NumberStyles.Integer,
                 CultureInfo.InvariantCulture, out var storedEnabled) && storedEnabled != 0;
             return new AdminPageUserData(reader.GetInt32(0), reader.GetString(1), enabled,
-                ReadString("Domain"), ReadString("FullName"), ReadString("PasswordHash"), ReadString("LoginName"));
+                ReadString("Domain"), ReadString("FullName"), ReadString("PasswordHash"), ReadString("LoginName"),
+                reader.GetDateTime(3));
         }
 
         public override async Task InsertNodeAsync(NodeHeadData nodeHeadData, VersionData versionData, DynamicPropertyData dynamicData,

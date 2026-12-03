@@ -1,4 +1,5 @@
 using System.Net;
+using System.Globalization;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
@@ -23,6 +24,26 @@ namespace SenseNet.Authentication.Local.Tests;
 [TestClass]
 public class AdminPagesTests : TestBase
 {
+    [TestMethod]
+    public Task AdminPages_LoadUsersPreservesCreationDateForPasswordSalt() => Test(async () =>
+    {
+        var creationDate = new DateTime(2020, 4, 5, 6, 7, 8, 120, DateTimeKind.Utc);
+        var user = new User(User.Administrator.Parent)
+        {
+            Name = "admin-pages-creation-date",
+            CreationDate = creationDate,
+            VersionCreationDate = creationDate.AddDays(1),
+            Password = "test-password"
+        };
+        await user.SaveAsync(SavingMode.KeepVersion, CancellationToken.None);
+
+        var users = await Providers.Instance.DataStore.LoadAdminPageUsersAsync([user.Path], CancellationToken.None);
+        var loadedUser = users.Single();
+        Assert.AreEqual(creationDate, loadedUser.CreationDate);
+        Assert.AreNotEqual(user.VersionCreationDate, loadedUser.CreationDate);
+        Assert.AreEqual(user.GetPasswordSalt(), loadedUser.CreationDate.ToString("yyyyMMddHHmmssff", CultureInfo.InvariantCulture));
+    });
+
     [DataTestMethod]
     [DataRow("")]
     [DataRow("/portal")]

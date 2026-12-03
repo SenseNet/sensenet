@@ -11,7 +11,7 @@ namespace SenseNet.ContentRepository.Storage.Data.MsSqlClient
         /* ------------------------------------------------ Nodes */
 
         protected override string LoadAdminPageUsersScript => @"-- MsSqlDataProvider.LoadAdminPageUsers
-SELECT n.NodeId, n.[Path], v.DynamicProperties
+SELECT n.NodeId, n.[Path], v.DynamicProperties, n.CreationDate
 FROM dbo.Nodes AS n
 JOIN dbo.Versions AS v ON v.NodeId = n.NodeId AND v.VersionId = n.LastMinorVersionId
 WHERE n.[Path] COLLATE Latin1_General_CI_AS IN ({0})
