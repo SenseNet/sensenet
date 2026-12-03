@@ -42,6 +42,39 @@ namespace SenseNet.ContentRepository.InMemory
         
         /* =============================================================================================== Nodes */
 
+        public override Task<IReadOnlyList<AdminPageUserData>> LoadAdminPageUsersAsync(IReadOnlyCollection<string> paths,
+            CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var requestedPaths = paths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var result = new List<AdminPageUserData>();
+
+            lock (DB)
+            {
+                foreach (var node in DB.Nodes)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (node.IsDeleted || node.CreatingInProgress || !requestedPaths.Contains(node.Path))
+                        continue;
+
+                    var version = DB.Versions.FirstOrDefault(candidate =>
+                        candidate.NodeId == node.NodeId && candidate.VersionId == node.LastMinorVersionId);
+                    if (version == null)
+                        continue;
+
+                    var properties = version.DynamicProperties;
+                    result.Add(new AdminPageUserData(node.NodeId, node.Path,
+                        properties.GetValueOrDefault("Enabled") is int enabled && enabled != 0,
+                        properties.GetValueOrDefault("Domain") as string,
+                        properties.GetValueOrDefault("FullName") as string,
+                        properties.GetValueOrDefault("PasswordHash") as string,
+                        properties.GetValueOrDefault("LoginName") as string));
+                }
+            }
+
+            return STT.Task.FromResult<IReadOnlyList<AdminPageUserData>>(result);
+        }
+
         public override STT.Task InsertNodeAsync(NodeHeadData nodeHeadData, VersionData versionData, DynamicPropertyData dynamicData,
             CancellationToken cancellationToken)
         {

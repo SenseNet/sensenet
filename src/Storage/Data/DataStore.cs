@@ -87,6 +87,20 @@ namespace SenseNet.ContentRepository.Storage.Data
 
         /* =============================================================================================== Nodes */
 
+        public Task<IReadOnlyList<AdminPageUserData>> LoadAdminPageUsersAsync(IReadOnlyCollection<string> paths,
+            CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(paths);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var requestedPaths = paths.Where(path => !string.IsNullOrWhiteSpace(path))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
+            return requestedPaths.Length == 0
+                ? Task.FromResult<IReadOnlyList<AdminPageUserData>>(Array.Empty<AdminPageUserData>())
+                : DataProvider.LoadAdminPageUsersAsync(requestedPaths, cancellationToken);
+        }
+
         public async Task<NodeHead> SaveNodeAsync(NodeData nodeData, NodeSaveSettings settings, CancellationToken cancellationToken)
         {
             if (nodeData == null)

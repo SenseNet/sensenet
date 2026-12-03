@@ -1,10 +1,12 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Newtonsoft.Json.Linq;
 using SenseNet.AdminPages.Areas.Admin.Models;
 using SenseNet.Configuration;
 using SenseNet.ContentRepository.Security.ApiKeys;
+using SenseNet.ContentRepository.Storage.DataModel;
 using SenseNet.ContentRepository.Storage.Security;
 using SenseNet.Services.Core.Operations;
 using System.Threading.Channels;
@@ -14,7 +16,7 @@ namespace SenseNet.AdminPages.Areas.Admin.Controllers;
 
 [Area("Admin")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class LoginController(IApiKeyManager apiKeys, ILogger<LoginController> logger) : Controller
+public sealed class LoginController(IApiKeyManager apiKeys, IConfiguration configuration, ILogger<LoginController> logger) : Controller
 {
     private const string SenseNetAuthCookie = ".sn.auth";
     private string CookiePath => Request.PathBase.Add(AdminPagesExtensions.RootPath).ToUriComponent();
@@ -84,21 +86,26 @@ public sealed class LoginController(IApiKeyManager apiKeys, ILogger<LoginControl
         return LocalRedirect(Request.PathBase.Add(AdminPagesExtensions.LoginPath).ToUriComponent());
     }
 
-    private static async Task<ApiKey?> CustomLogin(string username, string password, CancellationToken cancel)
+    private async Task<ApiKey?> CustomLogin(string username, string password, CancellationToken cancel)
     {
-var userId = 1;
-
-        var allTokens = await AccessTokenVault.GetAllTokensAsync(userId, cancel).ConfigureAwait(false);
-        var token = allTokens
-            .Where(t => t.Feature == "apikey")
-            .MaxBy(t => t.ExpirationDate);
-
-        return token == null ? null : new ApiKey
+        try
         {
-            Value = token.Value,
-            CreationDate = token.CreationDate,
-            ExpirationDate = token.ExpirationDate
-        };
+            await LoadAdminPageUsersAsync(cancel);
+        }
+        catch (Exception error) when (!cancel.IsCancellationRequested)
+        {
+            logger.LogWarning("Configured admin page users could not be loaded ({ErrorType}).", error.GetType().Name);
+        }
+
+        // Issue a key only after the custom credential verification is implemented.
+        return null;
+    }
+
+    private Task<IReadOnlyList<AdminPageUserData>> LoadAdminPageUsersAsync(CancellationToken cancel)
+    {
+        var paths = configuration.GetSection("sensenet:authentication:AdminPagesUsers").Get<string[]>()
+            ?? Array.Empty<string>();
+        return Providers.Instance.DataStore.LoadAdminPageUsersAsync(paths, cancel);
     }
 
     private static bool IsAdministrator(RepositoryUser? user) =>

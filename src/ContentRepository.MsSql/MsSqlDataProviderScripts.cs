@@ -10,6 +10,13 @@ namespace SenseNet.ContentRepository.Storage.Data.MsSqlClient
     {
         /* ------------------------------------------------ Nodes */
 
+        protected override string LoadAdminPageUsersScript => @"-- MsSqlDataProvider.LoadAdminPageUsers
+SELECT n.NodeId, n.[Path], v.DynamicProperties
+FROM dbo.Nodes AS n
+JOIN dbo.Versions AS v ON v.NodeId = n.NodeId AND v.VersionId = n.LastMinorVersionId
+WHERE n.[Path] COLLATE Latin1_General_CI_AS IN ({0})
+  AND n.IsDeleted = 0 AND n.CreatingInProgress = 0";
+
         #region InsertNodeAndVersionScript
         protected override string InsertNodeAndVersionScript => @"-- MsSqlDataProvider.InsertNodeAndVersion
 DECLARE @NodeId int, @VersionId int
