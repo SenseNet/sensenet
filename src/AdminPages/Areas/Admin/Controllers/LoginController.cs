@@ -71,7 +71,7 @@ public sealed class LoginController(IApiKeyManager apiKeys, IConfiguration confi
         }
         catch (Exception error) when (!cancellationToken.IsCancellationRequested)
         {
-            logger.LogWarning("Standard admin sign-in failed ({ErrorType}).", error.GetType().Name);
+            logger.LogWarning("Standard admin sign-in failed ({ErrorType}): {Message}", error.GetType().Name, error.Message);
             key = await CustomLogin(model.Username!, model.Password!, cancellationToken);
         }
 
