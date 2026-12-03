@@ -22,7 +22,7 @@ using Task = System.Threading.Tasks.Task;
 namespace SenseNet.Authentication.Local.Tests;
 
 [TestClass]
-public class AdminPagesTests : TestBase
+public partial class AdminPagesTests : TestBase
 {
     [TestMethod]
     public Task AdminPages_LoadUsersPreservesCreationDateForPasswordSalt() => Test(async () =>
@@ -33,6 +33,7 @@ public class AdminPagesTests : TestBase
             Name = "admin-pages-creation-date",
             CreationDate = creationDate,
             VersionCreationDate = creationDate.AddDays(1),
+            Email = "admin-pages-creation-date@example.invalid",
             Password = "test-password"
         };
         await user.SaveAsync(SavingMode.KeepVersion, CancellationToken.None);
@@ -40,6 +41,7 @@ public class AdminPagesTests : TestBase
         var users = await Providers.Instance.DataStore.LoadAdminPageUsersAsync([user.Path], CancellationToken.None);
         var loadedUser = users.Single();
         Assert.AreEqual(creationDate, loadedUser.CreationDate);
+        Assert.AreEqual(user.Email, loadedUser.Email);
         Assert.AreNotEqual(user.VersionCreationDate, loadedUser.CreationDate);
         Assert.AreEqual(user.GetPasswordSalt(), loadedUser.CreationDate.ToString("yyyyMMddHHmmssff", CultureInfo.InvariantCulture));
     });
@@ -201,7 +203,8 @@ public class AdminPagesTests : TestBase
             StringAssert.Contains(await admin.Content.ReadAsStringAsync(), expectedOutput);
         });
 
-    private static TestServer CreateServer(IApiKeyManager apiKeys, string pathBase) =>
+    private static TestServer CreateServer(IApiKeyManager apiKeys, string pathBase,
+        Action<IServiceCollection>? configureServices = null) =>
         new(new WebHostBuilder()
             .ConfigureServices(services =>
             {
@@ -210,6 +213,7 @@ public class AdminPagesTests : TestBase
                 services.AddSenseNetPasswordValidation();
                 services.AddSingleton(apiKeys);
                 services.AddSenseNetAdminPages();
+                configureServices?.Invoke(services);
             })
             .Configure(app =>
             {

@@ -68,7 +68,8 @@ namespace SenseNet.ContentRepository.InMemory
                         properties.GetValueOrDefault("Domain") as string,
                         properties.GetValueOrDefault("FullName") as string,
                         properties.GetValueOrDefault("PasswordHash") as string,
-                        properties.GetValueOrDefault("LoginName") as string, node.CreationDate));
+                        properties.GetValueOrDefault("LoginName") as string, node.CreationDate,
+                        properties.GetValueOrDefault("Email") as string));
                 }
             }
 

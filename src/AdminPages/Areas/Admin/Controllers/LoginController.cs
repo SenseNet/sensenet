@@ -9,6 +9,7 @@ using SenseNet.Configuration;
 using SenseNet.ContentRepository.Security.ApiKeys;
 using SenseNet.ContentRepository.Storage.DataModel;
 using SenseNet.ContentRepository.Storage.Security;
+using SenseNet.Services.Core.Authentication;
 using SenseNet.Services.Core.Operations;
 using System.Globalization;
 using System.Threading.Channels;
@@ -19,7 +20,8 @@ namespace SenseNet.AdminPages.Areas.Admin.Controllers;
 
 [Area("Admin")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class LoginController(IApiKeyManager apiKeys, IConfiguration configuration, ILogger<LoginController> logger) : Controller
+public sealed class LoginController(IApiKeyManager apiKeys, IConfiguration configuration, ILogger<LoginController> logger,
+    PasswordValidationLimiter passwordValidationLimiter) : Controller
 {
     private const string SenseNetAuthCookie = ".sn.auth";
     private string CookiePath => Request.PathBase.Add(AdminPagesExtensions.RootPath).ToUriComponent();
@@ -100,7 +102,7 @@ public sealed class LoginController(IApiKeyManager apiKeys, IConfiguration confi
     private async Task<ApiKey?> CustomLogin(string username, string password, CancellationToken cancel)
     {
         // Load configured users
-        IEnumerable<AdminPageUserData> candidates;
+        IReadOnlyList<AdminPageUserData> candidates;
         try
         {
             candidates = await LoadAdminPageUsersAsync(cancel);
@@ -111,10 +113,19 @@ public sealed class LoginController(IApiKeyManager apiKeys, IConfiguration confi
             return null;
         }
 
-        // Select by login name and check "enabled" flag
-        var user = candidates
-            .FirstOrDefault(u => u.LoginName.Equals(username, StringComparison.OrdinalIgnoreCase) && u.Enabled);
-        if (user == null)
+        var user = FindConfiguredUser(candidates, username);
+        if (user is not { Enabled: true })
+        {
+            logger.LogInformation("Login failed: {LoginName}", username);
+            return null;
+        }
+
+        PasswordValidationLimiter.Attempt attempt;
+        try
+        {
+            attempt = passwordValidationLimiter.CheckAttempt(user.NodeId);
+        }
+        catch (PasswordValidationThrottledException)
         {
             logger.LogInformation("Login failed: {LoginName}", username);
             return null;
@@ -122,11 +133,13 @@ public sealed class LoginController(IApiKeyManager apiKeys, IConfiguration confi
 
         // Check password
         var saltProvider = new AdminPagesPasswordSaltProvider(user);
-        if(!PasswordHashProvider.CheckPassword(password, user.PasswordHash, saltProvider))
+        if (!PasswordHashProvider.CheckPassword(password, user.PasswordHash, saltProvider))
         {
             logger.LogInformation("Login failed: {LoginName}", username);
             return null;
         }
+
+        attempt.CompleteSuccessfully();
 
         // Get the user's accessTokens
         var allTokens = await AccessTokenVault.GetAllTokensAsync(user.NodeId, cancel).ConfigureAwait(false);
@@ -141,6 +154,29 @@ public sealed class LoginController(IApiKeyManager apiKeys, IConfiguration confi
             CreationDate = token.CreationDate,
             ExpirationDate = token.ExpirationDate
         };
+    }
+
+    private static AdminPageUserData? FindConfiguredUser(IReadOnlyList<AdminPageUserData> candidates, string username)
+    {
+        var separator = username.IndexOf('\\');
+        var domain = separator >= 0 ? username[..separator] : null;
+        var loginName = separator >= 0 ? username[(separator + 1)..] : username;
+        var policy = IdentityManagement.DomainUsagePolicy;
+        if (string.IsNullOrWhiteSpace(domain) && policy == DomainUsagePolicy.DefaultDomain)
+            domain = IdentityManagement.DefaultDomain;
+
+        var namedUsers = candidates.Where(user => !string.IsNullOrEmpty(user.LoginName) &&
+            string.Equals(user.LoginName, loginName, StringComparison.OrdinalIgnoreCase) &&
+            (string.IsNullOrWhiteSpace(domain)
+                ? policy != DomainUsagePolicy.MandatoryDomain
+                : string.Equals(user.Domain, domain, StringComparison.OrdinalIgnoreCase)))
+            .Take(2).ToArray();
+        if (namedUsers.Length > 0)
+            return namedUsers.Length == 1 ? namedUsers[0] : null;
+
+        var emailUsers = candidates.Where(user => !string.IsNullOrEmpty(user.Email) &&
+            string.Equals(user.Email, username, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        return emailUsers.Length == 1 ? emailUsers[0] : null;
     }
 
     private Task<IReadOnlyList<AdminPageUserData>> LoadAdminPageUsersAsync(CancellationToken cancel)

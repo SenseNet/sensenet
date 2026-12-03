@@ -91,7 +91,7 @@ namespace SenseNet.ContentRepository.Storage.Data
                         continue;
 
                     var name = line[..separator];
-                    if (name is "Enabled" or "Domain" or "FullName" or "PasswordHash" or "LoginName")
+                    if (name is "Enabled" or "Domain" or "FullName" or "PasswordHash" or "LoginName" or "Email")
                         properties[name] = line[(separator + 1)..];
                 }
             }
@@ -103,7 +103,7 @@ namespace SenseNet.ContentRepository.Storage.Data
                 CultureInfo.InvariantCulture, out var storedEnabled) && storedEnabled != 0;
             return new AdminPageUserData(reader.GetInt32(0), reader.GetString(1), enabled,
                 ReadString("Domain"), ReadString("FullName"), ReadString("PasswordHash"), ReadString("LoginName"),
-                reader.GetDateTime(3));
+                reader.GetDateTime(3), ReadString("Email"));
         }
 
         public override async Task InsertNodeAsync(NodeHeadData nodeHeadData, VersionData versionData, DynamicPropertyData dynamicData,
