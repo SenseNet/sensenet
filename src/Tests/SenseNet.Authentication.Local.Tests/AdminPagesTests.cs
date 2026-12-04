@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
@@ -97,17 +98,31 @@ public partial class AdminPagesTests : TestBase
     [DataTestMethod]
     [DataRow("", "/admin/query-demo?message=Hello%20%26%20World", "/admin/query-demo?message=Hello%20%26%20World", false)]
     [DataRow("/portal", "/admin", "/portal/admin/index", true)]
-    public Task AdminPages_IssueAndRevokeTwoHourBrowserKeys(string pathBase, string returnUrl, string expectedTarget, bool useEmail) => Test(builder => builder.UseAccessProvider(new UserAccessProvider()), async () =>
+    public Task AdminPages_ShareBrowserKeyAcrossApplication(string pathBase, string returnUrl, string expectedTarget, bool useEmail) =>
+        Test(builder => builder.UseAccessProvider(new UserAccessProvider()), async () =>
     {
         var apiKeys = Providers.Instance.Services.GetRequiredService<IApiKeyManager>();
         var previousKey = await apiKeys.CreateApiKeyAsync(User.Administrator.Id, DateTime.UtcNow.AddMinutes(10), CancellationToken.None);
         await AccessTokenVault.UpdateTokenAsync(previousKey.Value, DateTime.UtcNow.AddMinutes(-1), CancellationToken.None);
         var otherKey = await apiKeys.CreateApiKeyAsync(User.Administrator.Id, DateTime.UtcNow.AddMinutes(10), CancellationToken.None);
-        using var server = CreateServer(apiKeys, pathBase);
+        var existingKeys = await apiKeys.GetApiKeysByUserAsync(User.Administrator.Id, CancellationToken.None);
+        var expectedKey = existingKeys.MaxBy(key => key.ExpirationDate)!;
+        const string operationsRoute = "/odata.svc/('Root')/help/GetOperations";
+        const string apiRoute = "/api/current-user";
+        using var server = CreateServer(apiKeys, pathBase, configureEndpoints: endpoints =>
+        {
+            endpoints.MapGet(operationsRoute, () => User.Current.Id.ToString(CultureInfo.InvariantCulture));
+            endpoints.MapPost(apiRoute, () => User.Current.Id.ToString(CultureInfo.InvariantCulture));
+        });
         using var client = CreateClient(server);
         var loginPath = pathBase + "/admin/login";
         var logoutPath = pathBase + "/admin/logout";
         var dashboardPath = pathBase + "/admin/index";
+        var operationsPath = pathBase + operationsRoute + "?$format=table";
+        var apiPath = pathBase + apiRoute;
+        var loginUri = new Uri(client.BaseAddress!, loginPath);
+        var operationsUri = new Uri(client.BaseAddress!, operationsPath);
+        var apiUri = new Uri(client.BaseAddress!, apiPath);
 
         var admin = User.Administrator;
         var login = admin.Username;
@@ -141,23 +156,35 @@ public partial class AdminPagesTests : TestBase
         Assert.AreEqual(HttpStatusCode.BadRequest, rejectedLogin.StatusCode);
         Assert.IsFalse(Cookies(rejectedLogin).Any(c => c.Name == "SenseNetApiKey"));
 
-        var earliestExpiry = DateTimeOffset.UtcNow.AddHours(2).AddSeconds(-1);
-        using var signedIn = await PostForm(client, loginPath, antiforgeryCookie, form);
+        var browser = new CookieContainer();
+        browser.SetCookies(loginUri, $"SenseNetApiKey={previousKey.Value}; Path={pathBase}/admin; Secure");
+        using var signedIn = await PostForm(client, loginPath,
+            antiforgeryCookie + "; " + browser.GetCookieHeader(loginUri), form);
         Assert.AreEqual(HttpStatusCode.Redirect, signedIn.StatusCode);
         Assert.AreEqual(expectedTarget, signedIn.Headers.Location?.OriginalString);
-        var keyCookie = Cookies(signedIn).Single(c => c.Name == "SenseNetApiKey");
+        var signInCookies = Cookies(signedIn).Where(c => c.Name == "SenseNetApiKey").ToArray();
+        var keyCookie = signInCookies.Single(c => c.Path == "/");
         Assert.IsTrue(keyCookie.Secure && keyCookie.HttpOnly);
         Assert.AreEqual(Microsoft.Net.Http.Headers.SameSiteMode.Strict, keyCookie.SameSite);
-        Assert.AreEqual(pathBase + "/admin", keyCookie.Path.ToString());
-        Assert.IsTrue(keyCookie.Expires >= earliestExpiry && keyCookie.Expires <= DateTimeOffset.UtcNow.AddHours(2));
-        var storedKey = (await apiKeys.GetApiKeysByUserAsync(User.Administrator.Id, CancellationToken.None))
-            .Single(key => key.Value == keyCookie.Value.ToString());
-        Assert.AreEqual(new DateTimeOffset(storedKey.ExpirationDate, TimeSpan.Zero).ToUnixTimeSeconds(),
+        Assert.IsTrue(expectedKey.Value == keyCookie.Value.ToString(), "Expected the existing key with the latest expiry.");
+        Assert.AreEqual(new DateTimeOffset(expectedKey.ExpirationDate, TimeSpan.Zero).ToUnixTimeSeconds(),
             keyCookie.Expires!.Value.ToUnixTimeSeconds());
+        foreach (var cookie in signInCookies)
+            browser.SetCookies(loginUri, cookie.ToString());
 
-        var browserCookie = keyCookie.Name + "=" + keyCookie.Value;
+        var browserCookie = browser.GetCookieHeader(loginUri);
+        Assert.AreEqual(keyCookie.Name + "=" + keyCookie.Value, browserCookie);
         using var dashboard = await GetWithCookie(client, dashboardPath, browserCookie + "; " + antiforgeryCookie);
         Assert.AreEqual(HttpStatusCode.OK, dashboard.StatusCode);
+        StringAssert.Contains(WebUtility.HtmlDecode(await dashboard.Content.ReadAsStringAsync()),
+            $"href=\"{operationsPath}\"");
+        var expectedUserId = admin.Id.ToString(CultureInfo.InvariantCulture);
+        using var operations = await GetWithCookie(client, operationsPath, browser.GetCookieHeader(operationsUri));
+        Assert.AreEqual(HttpStatusCode.OK, operations.StatusCode);
+        Assert.AreEqual(expectedUserId, await operations.Content.ReadAsStringAsync());
+        using var api = await PostForm(client, apiPath, browser.GetCookieHeader(apiUri), new());
+        Assert.AreEqual(HttpStatusCode.OK, api.StatusCode);
+        Assert.AreEqual(expectedUserId, await api.Content.ReadAsStringAsync());
         var (logoutToken, _) = await ReadForm(dashboard, antiforgeryCookie);
         using var getLogout = await GetWithCookie(client, logoutPath, browserCookie);
         Assert.AreEqual(HttpStatusCode.MethodNotAllowed, getLogout.StatusCode);
@@ -168,15 +195,16 @@ public partial class AdminPagesTests : TestBase
             new Dictionary<string, string> { ["__RequestVerificationToken"] = logoutToken });
         Assert.AreEqual(HttpStatusCode.Redirect, loggedOut.StatusCode);
         Assert.AreEqual(loginPath, loggedOut.Headers.Location?.OriginalString);
-        Assert.AreEqual(pathBase + "/admin", Cookies(loggedOut).Single(c => c.Name == "SenseNetApiKey").Path.ToString());
-        using var oldCookie = await GetWithCookie(client, dashboardPath, browserCookie);
-        Assert.AreEqual(HttpStatusCode.Redirect, oldCookie.StatusCode);
-        using var unrelatedKey = await GetWithApiKey(client, dashboardPath, otherKey.Value);
-        Assert.AreEqual(HttpStatusCode.OK, unrelatedKey.StatusCode);
-
-        using var signedInAgain = await PostForm(client, loginPath, antiforgeryCookie, form);
-        Assert.AreEqual(HttpStatusCode.Redirect, signedInAgain.StatusCode);
-        Assert.AreNotEqual(keyCookie.Value, Cookies(signedInAgain).Single(c => c.Name == "SenseNetApiKey").Value);
+        var signOutCookies = Cookies(loggedOut).Where(c => c.Name == "SenseNetApiKey").ToArray();
+        CollectionAssert.AreEquivalent(new[] { "/", pathBase + "/admin" },
+            signOutCookies.Select(c => c.Path.ToString()).ToArray());
+        foreach (var cookie in signOutCookies)
+            browser.SetCookies(loginUri, cookie.ToString());
+        Assert.AreEqual(string.Empty, browser.GetCookieHeader(operationsUri));
+        using var afterLogout = await client.GetAsync(dashboardPath);
+        Assert.AreEqual(HttpStatusCode.Redirect, afterLogout.StatusCode);
+        using var explicitKey = await GetWithApiKey(client, dashboardPath, otherKey.Value);
+        Assert.AreEqual(HttpStatusCode.OK, explicitKey.StatusCode);
     });
 
     [DataTestMethod]
@@ -204,7 +232,7 @@ public partial class AdminPagesTests : TestBase
         });
 
     private static TestServer CreateServer(IApiKeyManager apiKeys, string pathBase,
-        Action<IServiceCollection>? configureServices = null) =>
+        Action<IServiceCollection>? configureServices = null, Action<IEndpointRouteBuilder>? configureEndpoints = null) =>
         new(new WebHostBuilder()
             .ConfigureServices(services =>
             {
@@ -222,7 +250,11 @@ public partial class AdminPagesTests : TestBase
                 app.UseRouting();
                 app.UseSenseNetAdminPageAuthentication();
                 app.UseSenseNetAuthentication();
-                app.UseEndpoints(endpoints => endpoints.MapSenseNetAdminPages());
+                app.UseEndpoints(endpoints =>
+                {
+                    endpoints.MapSenseNetAdminPages();
+                    configureEndpoints?.Invoke(endpoints);
+                });
             }));
 
     private static HttpClient CreateClient(TestServer server)

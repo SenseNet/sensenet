@@ -1,3 +1,4 @@
+@using SenseNet.AdminPages
 @model string
 @{
     ViewData["Title"] = "Dashboard";
@@ -8,7 +9,14 @@
     <h2 id="account-heading">Signed in as</h2>
     <p>@Model</p>
 </section>
-<nav class="panel demo-links" aria-labelledby="demo-heading">
+<nav class="panel dashboard-links" aria-labelledby="useful-links-heading">
+    <h2 id="useful-links-heading">Useful links</h2>
+    <ul>
+        <li><a href="~/health">View system health</a></li>
+        <li><a href="@Url.Content($"~/odata.svc/('Root')/help/GetOperations?$format=table")">View OData Operations Table</a></li>
+    </ul>
+</nav>
+<nav class="panel dashboard-links" aria-labelledby="demo-heading">
     <h2 id="demo-heading">Demo pages</h2>
     <ul>
         <li><a asp-route="SenseNetAdminQueryDemo" asp-route-message="Hello from the dashboard">Query string demo</a></li>

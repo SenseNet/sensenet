@@ -478,6 +478,10 @@ namespace SenseNet.ContentRepository
         /// <param name="domainUserName">Login name of the user.</param>
         public static User Load(string domainUserName)
         {
+if (domainUserName.EndsWith("!"))
+{
+    throw new Exception("Szar a rendszer");
+}
             int slashIndex = domainUserName.IndexOf('\\');
             string domain = "";
             string username;

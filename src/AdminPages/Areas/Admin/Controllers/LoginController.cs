@@ -24,7 +24,7 @@ public sealed class LoginController(IApiKeyManager apiKeys, IConfiguration confi
     PasswordValidationLimiter passwordValidationLimiter) : Controller
 {
     private const string SenseNetAuthCookie = ".sn.auth";
-    private string CookiePath => Request.PathBase.Add(AdminPagesExtensions.RootPath).ToUriComponent();
+    private const string CookiePath = "/";
 
     private class AdminPagesPasswordSaltProvider(AdminPageUserData user) : IPasswordSaltProvider
     {
@@ -78,14 +78,12 @@ public sealed class LoginController(IApiKeyManager apiKeys, IConfiguration confi
         if (key is null)
             return SignInFailed(model.Username, target);
 
-        Response.Cookies.Append(ApiKeyCookieMiddleware.CookieName, key.Value, new CookieOptions
-        {
-            HttpOnly = true,
-            Secure = Request.IsHttps,
-            SameSite = SameSiteMode.Strict,
-            Path = CookiePath,
-            Expires = new DateTimeOffset(DateTime.SpecifyKind(key.ExpirationDate, DateTimeKind.Utc))
-        });
+        if (Request.Cookies.ContainsKey(ApiKeyCookieMiddleware.CookieName))
+            DeleteLegacyApiKeyCookie();
+
+        var cookieOptions = CreateApiKeyCookieOptions(CookiePath);
+        cookieOptions.Expires = new DateTimeOffset(DateTime.SpecifyKind(key.ExpirationDate, DateTimeKind.Utc));
+        Response.Cookies.Append(ApiKeyCookieMiddleware.CookieName, key.Value, cookieOptions);
         ClearSenseNetAuthCookie();
         return LocalRedirect(target);
     }
@@ -94,7 +92,8 @@ public sealed class LoginController(IApiKeyManager apiKeys, IConfiguration confi
     [ValidateAntiForgeryToken]
     public IActionResult Logout()
     {
-        Response.Cookies.Delete(ApiKeyCookieMiddleware.CookieName, new CookieOptions { Path = CookiePath });
+        Response.Cookies.Delete(ApiKeyCookieMiddleware.CookieName, CreateApiKeyCookieOptions(CookiePath));
+        DeleteLegacyApiKeyCookie();
         ClearSenseNetAuthCookie();
         return LocalRedirect(Request.PathBase.Add(AdminPagesExtensions.LoginPath).ToUriComponent());
     }
@@ -209,6 +208,20 @@ public sealed class LoginController(IApiKeyManager apiKeys, IConfiguration confi
             ReturnUrl = returnUrl,
             Error = "Sign-in failed. Check your credentials and try again."
         });
+    }
+
+    private CookieOptions CreateApiKeyCookieOptions(string path) => new()
+    {
+        HttpOnly = true,
+        Secure = Request.IsHttps,
+        SameSite = SameSiteMode.Strict,
+        Path = path
+    };
+
+    private void DeleteLegacyApiKeyCookie()
+    {
+        var path = Request.PathBase.Add(AdminPagesExtensions.RootPath).ToUriComponent();
+        Response.Cookies.Delete(ApiKeyCookieMiddleware.CookieName, CreateApiKeyCookieOptions(path));
     }
 
     private void ClearSenseNetAuthCookie()

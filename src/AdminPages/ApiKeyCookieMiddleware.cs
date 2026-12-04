@@ -11,9 +11,7 @@ internal sealed class ApiKeyCookieMiddleware(RequestDelegate next)
     public Task InvokeAsync(HttpContext context)
     {
         var request = context.Request;
-        if (request.Path.StartsWithSegments(AdminPagesExtensions.RootPath) &&
-            string.Equals(context.GetRouteValue("area") as string, "Admin", StringComparison.OrdinalIgnoreCase) &&
-            !request.Headers.ContainsKey(ApiKeyHeader) && !request.Query.ContainsKey(ApiKeyHeader) &&
+        if (!request.Headers.ContainsKey(ApiKeyHeader) && !request.Query.ContainsKey(ApiKeyHeader) &&
             request.Cookies.TryGetValue(CookieName, out var key) && !string.IsNullOrWhiteSpace(key))
         {
             request.Headers[ApiKeyHeader] = key;
