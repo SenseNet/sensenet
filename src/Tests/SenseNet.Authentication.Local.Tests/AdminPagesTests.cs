@@ -79,6 +79,7 @@ public partial class AdminPagesTests : TestBase
             StringAssert.Contains(html, "Dashboard");
             StringAssert.Contains(html, WebUtility.HtmlEncode(User.Administrator.Username));
             StringAssert.Contains(html, pathBase + "/admin/logout");
+            StringAssert.Contains(html, pathBase + "/admin/index-integrity");
             StringAssert.Contains(html, pathBase + "/admin/query-demo?message=");
             StringAssert.Contains(html, pathBase + "/admin/calculator");
         }
@@ -87,6 +88,8 @@ public partial class AdminPagesTests : TestBase
         {
             using var css = await client.GetAsync("/admin/assets/admin.css");
             Assert.AreEqual(HttpStatusCode.OK, css.StatusCode);
+            using var indexIntegrityScript = await client.GetAsync("/admin/assets/index-integrity.js");
+            Assert.AreEqual(HttpStatusCode.OK, indexIntegrityScript.StatusCode);
         }
 
         using var signedIn = await GetWithApiKey(client, pathBase + "/admin/login?returnUrl=" +
@@ -94,6 +97,38 @@ public partial class AdminPagesTests : TestBase
         Assert.AreEqual(HttpStatusCode.Redirect, signedIn.StatusCode);
         Assert.AreEqual(pathBase + "/admin", signedIn.Headers.Location?.OriginalString);
     });
+
+    [TestMethod]
+    public Task AdminPages_IndexIntegrityUsesTheAdminRouteAndConfiguredAntiforgeryHeader() =>
+        Test(builder => builder.UseAccessProvider(new UserAccessProvider()), async () =>
+        {
+            var apiKeys = Providers.Instance.Services.GetRequiredService<IApiKeyManager>();
+            var expires = DateTime.UtcNow.AddMinutes(10);
+            var adminKey = await apiKeys.CreateApiKeyAsync(User.Administrator.Id, expires, CancellationToken.None);
+            var member = new User(User.Administrator.Parent) { Name = "IndexIntegrityMember", Enabled = true };
+            await member.SaveAsync(CancellationToken.None);
+            var memberKey = await apiKeys.CreateApiKeyAsync(member.Id, expires, CancellationToken.None);
+            using var server = CreateServer(apiKeys, "/portal",
+                configureServices: services => services.AddAntiforgery(options => options.HeaderName = "X-Admin-Token"));
+            using var client = CreateClient(server);
+            const string pagePath = "/portal/admin/index-integrity";
+
+            using var visitor = await client.GetAsync(pagePath);
+            Assert.AreEqual(HttpStatusCode.Redirect, visitor.StatusCode);
+            var login = new Uri(client.BaseAddress!, visitor.Headers.Location!);
+            Assert.AreEqual(pagePath, QueryHelpers.ParseQuery(login.Query)["returnUrl"].ToString());
+
+            using var memberResponse = await GetWithApiKey(client, pagePath, memberKey.Value);
+            Assert.AreEqual(HttpStatusCode.Forbidden, memberResponse.StatusCode);
+
+            using var adminResponse = await GetWithApiKey(client, pagePath, adminKey.Value);
+            Assert.AreEqual(HttpStatusCode.OK, adminResponse.StatusCode);
+            var html = WebUtility.HtmlDecode(await adminResponse.Content.ReadAsStringAsync());
+            StringAssert.Contains(html, "data-api=\"/portal/odata.svc/('Root')/IndexIntegrity/\"");
+            StringAssert.Contains(html, "data-token-header=\"X-Admin-Token\"");
+            StringAssert.Matches(html, new Regex("data-token=\"[^\"]+\""));
+            StringAssert.Contains(html, "src=\"/portal/admin/assets/index-integrity.js\"");
+        });
 
     [DataTestMethod]
     [DataRow("", "/admin/query-demo?message=Hello%20%26%20World", "/admin/query-demo?message=Hello%20%26%20World", false)]

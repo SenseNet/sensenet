@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using SenseNet.ContentRepository.Search.Indexing.Integrity;
+using SenseNet.Search.Indexing.Integrity;
 
 namespace SenseNet.OData.Operations.IndexIntegrity;
 
@@ -125,13 +126,17 @@ internal sealed class IndexIntegrityWorker(IndexIntegrityFileStore files, IIndex
         using var report = files.OpenReport(run.CheckId) ?? throw new InvalidDataException("Missing integrity report.");
         var versionProvider = provider as IIndexIntegrityVersionRepairProvider;
         var versionIds = new HashSet<int>();
+        var repairKinds = selection.DifferenceIds != null ? new HashSet<DifferenceKind>() : null;
         var selectedCount = await IndexIntegrityReportWriter.ValidateSelectionAsync(report.Stream, check, selection,
-            cancel, versionProvider == null ? null : item =>
+            cancel, item =>
             {
-                if (item.RepairVersionId is int id)
+                repairKinds?.Add(item.Kind);
+                if (versionProvider != null && item.RepairVersionId is int id)
                     versionIds.Add(id);
             })
             .ConfigureAwait(false);
+        if (repairKinds != null)
+            run.RepairKinds = repairKinds.Order().Select(kind => kind.ToString()).ToArray();
         var counts = new Dictionary<string, long>(StringComparer.Ordinal);
         var repairedVersions = new HashSet<int>();
         var committedVersions = 0;

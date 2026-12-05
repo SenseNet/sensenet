@@ -1,0 +1,86 @@
+@using Microsoft.AspNetCore.Antiforgery
+@using RepositoryUser = SenseNet.ContentRepository.User
+@inject IAntiforgery Antiforgery
+@{
+    ViewData["Title"] = "Index Integrity";
+    var tokens = Antiforgery.GetAndStoreTokens(Context);
+}
+
+<a class="integrity-back" asp-route="SenseNetAdminDashboard">← Dashboard</a>
+<h1>Index Integrity</h1>
+
+<div class="integrity-workspace" data-integrity-page
+     data-api="@Url.Content("~/odata.svc/('Root')/IndexIntegrity/")" data-user="@RepositoryUser.Current.Id"
+     data-token-header="@tokens.HeaderName" data-token="@tokens.RequestToken">
+    <section class="panel" aria-labelledby="run-heading">
+        <div class="integrity-bar">
+            <h2 id="run-heading">Runs</h2>
+            <div class="integrity-actions">
+                <button class="integrity-button integrity-secondary" type="button" data-refresh>Refresh status</button>
+                <button class="integrity-button" type="button" data-start disabled>Start check</button>
+            </div>
+        </div>
+        <div class="integrity-table-wrap" tabindex="0">
+            <table class="integrity-table integrity-run-table" aria-labelledby="run-heading">
+                <thead>
+                    <tr>
+                        <th scope="col">Run</th>
+                        <th scope="col">Started</th>
+                        <th scope="col">Duration</th>
+                        <th scope="col">Outcome</th>
+                        <th scope="col">Type</th>
+                        <th scope="col">Selected differences</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <th scope="row">Check</th>
+                        <td data-check-started>—</td>
+                        <td data-check-duration>—</td>
+                        <td><span class="integrity-badge" data-status aria-live="polite">Loading status…</span></td>
+                        <td colspan="2"></td>
+                    </tr>
+                </tbody>
+                <tbody data-repair-rows></tbody>
+            </table>
+        </div>
+        <progress class="integrity-progress" aria-label="Index integrity operation in progress" data-progress hidden></progress>
+        <p data-result aria-live="polite" hidden></p>
+        <p class="error" role="alert" data-error hidden></p>
+    </section>
+
+    <section class="panel" aria-labelledby="differences-heading" data-report hidden>
+        <fieldset class="integrity-fieldset" aria-labelledby="differences-heading" data-editor disabled>
+            <div class="integrity-bar">
+                <h2 id="differences-heading">Differences <span class="integrity-count" data-count></span></h2>
+                <div class="integrity-actions" data-selection-tools>
+                    <label class="integrity-filter">Type <select data-filter></select></label>
+                    <button class="integrity-button" type="button" data-repair disabled>Repair selected (0)</button>
+                </div>
+            </div>
+            <p data-empty hidden></p>
+            <div class="integrity-table-wrap" tabindex="0" data-table hidden>
+                <table class="integrity-table integrity-differences-table" aria-labelledby="differences-heading">
+                    <thead>
+                        <tr>
+                            <th scope="col">Select</th>
+                            <th scope="col">Type</th>
+                            <th scope="col">Version ID</th>
+                            <th scope="col">Field</th>
+                            <th scope="col">Expected</th>
+                            <th scope="col">Actual</th>
+                        </tr>
+                    </thead>
+                    <tbody data-rows></tbody>
+                </table>
+            </div>
+            <div class="integrity-actions integrity-pagination" data-pagination hidden>
+                <button class="integrity-button integrity-secondary" type="button" data-prev>Previous</button>
+                <span data-page-number aria-live="polite"></span>
+                <button class="integrity-button integrity-secondary" type="button" data-next>Next</button>
+            </div>
+        </fieldset>
+    </section>
+
+</div>
+<script type="module" src="~/admin/assets/index-integrity.js"></script>

@@ -248,7 +248,10 @@ public class IndexIntegrityControllerTests : ODataTestBase
                 var repairBody = $$"""{"checkId":"{{checkId:D}}","differenceIds":[1]}""";
                 var repair = await RequestAsync(HttpMethods.Post, Route + "Repair", body: repairBody);
                 Assert.AreEqual(202, repair.Response.StatusCode, ResponseText(repair));
-                var repairId = Body(repair).GetProperty("repairId").GetGuid();
+                var acceptedRepair = Body(repair);
+                var repairId = acceptedRepair.GetProperty("repairId").GetGuid();
+                Assert.AreEqual("differenceIds", acceptedRepair.GetProperty("repairMode").GetString());
+                Assert.AreEqual(1L, acceptedRepair.GetProperty("selectedDifferences").GetInt64());
                 await WaitForCompletion(fileStore, checkId, repairId);
                 var repairResultsPath = fileStore.RepairPath(fileStore.Read(checkId, repairId)!);
                 var repairResults = await IoFile.ReadAllTextAsync(repairResultsPath);
@@ -256,12 +259,17 @@ public class IndexIntegrityControllerTests : ODataTestBase
                 var repairStatus = await ODataGetAsync(Route + "GetReport", $"{statusQuery}&repairId={repairId:D}");
                 using var repairJson = JsonDocument.Parse(repairStatus.Result);
                 Assert.AreEqual(1, repairJson.RootElement.GetProperty("summary").GetProperty("repairedVersions").GetInt32());
+                CollectionAssert.AreEqual(new[] { "NotInIndex" },
+                    repairJson.RootElement.GetProperty("repairKinds").EnumerateArray().Select(kind => kind.GetString()).ToArray());
 
                 var repairByKind = await ODataPostAsync(Route + "Repair", null,
                     $$"""{"checkId":"{{checkId:D}}","kinds":["NotInIndex"]}""");
                 Assert.AreEqual(202, repairByKind.StatusCode, repairByKind.Result);
                 using var byKind = JsonDocument.Parse(repairByKind.Result);
                 var repairByKindId = byKind.RootElement.GetProperty("repairId").GetGuid();
+                Assert.AreEqual("kinds", byKind.RootElement.GetProperty("repairMode").GetString());
+                CollectionAssert.AreEqual(new[] { "NotInIndex" },
+                    byKind.RootElement.GetProperty("repairKinds").EnumerateArray().Select(kind => kind.GetString()).ToArray());
                 await WaitForCompletion(fileStore, checkId, repairByKindId);
 
                 Assert.AreNotEqual(repairId, repairByKindId);
@@ -287,6 +295,8 @@ public class IndexIntegrityControllerTests : ODataTestBase
                 Assert.AreEqual(200, repeatAll.Response.StatusCode, ResponseText(repeatAll));
                 var allStatus = Body(repeatAll);
                 Assert.AreEqual(allRepairId, allStatus.GetProperty("repairId").GetGuid());
+                Assert.AreEqual("all", allStatus.GetProperty("repairMode").GetString());
+                Assert.AreEqual(3L, allStatus.GetProperty("selectedDifferences").GetInt64());
                 var allSummary = allStatus.GetProperty("summary");
                 Assert.AreEqual(3L, allSummary.GetProperty("selectedDifferences").GetInt64());
                 Assert.AreEqual(2, allSummary.GetProperty("repairedVersions").GetInt32());
@@ -315,6 +325,16 @@ public class IndexIntegrityControllerTests : ODataTestBase
                 var listedRepairs = listed.GetProperty("repairs").EnumerateArray().ToArray();
                 CollectionAssert.AreEquivalent(new[] { repairId, repairByKindId, allRepairId },
                     listedRepairs.Select(run => run.GetProperty("repairId").GetGuid()).ToArray());
+                CollectionAssert.AreEquivalent(new[] { "differenceIds", "kinds", "all" },
+                    listedRepairs.Select(run => run.GetProperty("repairMode").GetString()).ToArray());
+                var countByRepair = listedRepairs.ToDictionary(run => run.GetProperty("repairId").GetGuid(),
+                    run => run.GetProperty("selectedDifferences").GetInt64());
+                Assert.AreEqual(1L, countByRepair[repairId]);
+                Assert.AreEqual(1L, countByRepair[repairByKindId]);
+                Assert.AreEqual(3L, countByRepair[allRepairId]);
+                var listedById = listedRepairs.Single(run => run.GetProperty("repairId").GetGuid() == repairId);
+                CollectionAssert.AreEqual(new[] { "NotInIndex" },
+                    listedById.GetProperty("repairKinds").EnumerateArray().Select(kind => kind.GetString()).ToArray());
                 foreach (var listedRepair in listedRepairs)
                     AssertListedRunState(listedRepair,
                         fileStore.Read(checkId, listedRepair.GetProperty("repairId").GetGuid())!);
@@ -388,6 +408,7 @@ public class IndexIntegrityControllerTests : ODataTestBase
                     $"?checkId={nextId:D}&view=status&repairId={emptyRepairId:D}");
                 Assert.AreEqual(200, emptyStatus.Response.StatusCode, ResponseText(emptyStatus));
                 Assert.AreEqual(0, Body(emptyStatus).GetProperty("summary").GetProperty("selectedDifferences").GetInt32());
+                Assert.AreEqual(0L, Body(emptyStatus).GetProperty("selectedDifferences").GetInt64());
             }
             finally
             {

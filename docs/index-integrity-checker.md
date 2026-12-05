@@ -32,6 +32,10 @@ Send `{"checkId":"{checkId}","kinds":"All"}` to select every difference in the r
 
 `GetRuns` returns `status`, `startedAtUtc` in UTC, and `durationMs` in milliseconds for each check and repair. The start time is `null` until the run starts. Duration is recorded when a started run ends. A check without repairs has an empty `repairs` array.
 
+`GetRuns` and the repair status include `repairMode` (`differenceIds`, `kinds`, or `all`) and `repairKinds` when specific kinds are known. Repairs created before selection metadata was recorded have no mode or kinds.
+
+The repair entry also includes `selectedDifferences`. It is available on submission for an explicit list of IDs and after validation for selections by kind or for the whole report.
+
 The POSTs accept an optional `Idempotency-Key` while the original run is retained. An active integrity run for the same index or an incompatible repair report returns `409`. A provider that lacks the requested operation returns `501`. Use explicit difference IDs for a selection made in a filtered report view.
 
 ## Report and storage

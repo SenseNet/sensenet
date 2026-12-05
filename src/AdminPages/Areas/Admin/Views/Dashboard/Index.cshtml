@@ -9,6 +9,17 @@
     <h2 id="account-heading">Signed in as</h2>
     <p>@Model</p>
 </section>
+<section class="panel integrity-card" aria-labelledby="index-integrity-heading" data-integrity-card
+         data-api="@Url.Content("~/odata.svc/('Root')/IndexIntegrity/")">
+    <div>
+        <h2 id="index-integrity-heading">Index Integrity</h2>
+        <p class="integrity-status" aria-live="polite">
+            <span class="integrity-badge" data-status>Loading status…</span>
+            <span data-detail></span>
+        </p>
+    </div>
+    <a class="integrity-button" asp-route="SenseNetAdminIndexIntegrity">Open Index Integrity</a>
+</section>
 <nav class="panel dashboard-links" aria-labelledby="useful-links-heading">
     <h2 id="useful-links-heading">Useful links</h2>
     <ul>
@@ -23,3 +34,4 @@
         <li><a asp-route="SenseNetAdminCalculator">Addition demo</a></li>
     </ul>
 </nav>
+<script type="module" src="~/admin/assets/index-integrity.js"></script>

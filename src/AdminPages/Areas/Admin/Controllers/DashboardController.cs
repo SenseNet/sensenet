@@ -41,6 +41,9 @@ public sealed class DashboardController : Controller
     }
 
     [HttpGet]
+    public IActionResult IndexIntegrity() => View();
+
+    [HttpGet]
     public IActionResult QueryDemo([FromQuery] string? message) => View(model: message ?? string.Empty);
 
     [HttpGet]

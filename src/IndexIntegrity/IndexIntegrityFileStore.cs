@@ -22,6 +22,9 @@ internal sealed record IntegrityRun(Guid CheckId, Guid Id, string SourceId, stri
     public string? Error { get; set; }
     public long? ReportLength { get; set; }
     public JsonElement? Summary { get; set; }
+    public string? RepairMode { get; init; }
+    public string[]? RepairKinds { get; set; }
+    public long? RequestedDifferenceCount { get; init; }
     public bool IsRepair => CheckId != Id;
     public bool Active => Status is "queued" or "running";
 }

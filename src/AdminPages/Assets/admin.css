@@ -123,3 +123,82 @@ h2 { margin: 0; font-size: .95rem; }
 :is(.login, .demo-panel) button:hover { background: #12448d; }
 :is(a, button, input, summary):focus-visible { outline: 2px solid #2b66be; outline-offset: 3px; }
 .error { color: #9c2025; background: #fff0ef; border-radius: .35rem; padding: .65rem .75rem; }
+
+.integrity-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 1rem;
+    margin-top: 1rem;
+    border-inline-start: .25rem solid #2b66be;
+}
+
+.integrity-workspace { display: grid; gap: 1rem; }
+.integrity-workspace .panel { min-width: 0; }
+.integrity-workspace h2, .integrity-card h2 { font-size: 1.1rem; }
+.integrity-back { display: inline-block; margin-bottom: .7rem; color: #1754ae; }
+.integrity-status, .integrity-actions, .integrity-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .55rem;
+}
+
+.integrity-bar { justify-content: space-between; gap: .75rem; }
+.integrity-status { color: #48566c; font-size: .9rem; }
+.integrity-age { display: block; margin-top: .15rem; color: #48566c; font-size: .8rem; }
+.integrity-badge, .integrity-count {
+    display: inline-block;
+    border-radius: 2rem;
+    padding: .25rem .65rem;
+    background: #edf1f7;
+    color: #384964;
+    font-size: .82rem;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+}
+
+.integrity-badge:is([data-state="queued"], [data-state="running"]) { background: #e6effc; color: #154982; }
+.integrity-badge[data-state="completed"] { background: #e4f4ea; color: #21613d; }
+.integrity-badge:is([data-state="failed"], [data-state="interrupted"]) { background: #fff0ef; color: #9c2025; }
+.integrity-button, .integrity-filter select {
+    border: 1px solid transparent;
+    border-radius: .4rem;
+    padding: .55rem .8rem;
+    font: inherit;
+}
+
+.integrity-button { background: #1754ae; color: #fff; font-weight: 650; text-decoration: none; cursor: pointer; }
+.integrity-button:hover { background: #12448d; }
+.integrity-secondary, .integrity-filter select { border-color: #b7c5d8; background: #fff; color: #174987; }
+.integrity-secondary:hover { background: #edf3fa; }
+.integrity-button:disabled { opacity: .55; cursor: default; }
+.integrity-filter { display: flex; align-items: center; gap: .45rem; color: #48566c; }
+.integrity-filter select:focus-visible { outline: 2px solid #2b66be; outline-offset: 3px; }
+.integrity-progress { width: 100%; height: .55rem; margin-top: 1rem; accent-color: #1754ae; }
+.integrity-fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.integrity-table-wrap { margin-top: 1rem; overflow-x: auto; border: 1px solid #dce2eb; border-radius: .45rem; }
+.integrity-table-wrap:focus-visible { outline: 2px solid #2b66be; outline-offset: 3px; }
+.integrity-table { border-collapse: collapse; width: 100%; text-align: start; font-size: .9rem; }
+.integrity-table :is(th, td) { padding: .55rem .65rem; text-align: start; vertical-align: top; }
+.integrity-table th { background: #edf1f7; color: #384964; white-space: nowrap; }
+.integrity-table td { border-top: 1px solid #e6ebf2; overflow-wrap: anywhere; white-space: pre-wrap; }
+.integrity-differences-table td:is(:nth-child(2), :nth-child(3)) { white-space: nowrap; }
+.integrity-differences-table td:nth-child(3), .integrity-run-table td:is(:nth-child(2), :nth-child(3), :nth-child(6)) {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.integrity-run-table tbody :is(th, td) { vertical-align: middle; }
+.integrity-run-table tbody th { border-top: 1px solid #e6ebf2; background: transparent; color: inherit; }
+.integrity-run-table .integrity-badge { white-space: nowrap; }
+.integrity-run-table :is(th, td):nth-child(6) { text-align: end; }
+@media (min-width: 48rem) {
+    .integrity-age { display: inline; margin: 0 0 0 .45rem; }
+}
+.integrity-differences-table td:nth-child(4) { min-width: 6rem; }
+.integrity-differences-table td:nth-child(n+5) { min-width: 8rem; max-width: 22rem; }
+.integrity-table input { margin: .15rem 0 0 .45rem; width: 1rem; height: 1rem; accent-color: #1754ae; }
+.integrity-table tr:has(input:checked) { background: #edf3fa; }
+.integrity-pagination { justify-content: flex-end; margin-top: 1rem; color: #48566c; font-size: .9rem; }
+.integrity-workspace [hidden] { display: none; }

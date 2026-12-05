@@ -18,6 +18,7 @@ public static class AdminPagesExtensions
     [
         ("SenseNetAdminDashboard", DashboardPath, nameof(DashboardController.Index)),
         ("SenseNetAdminHome", RootPath, nameof(DashboardController.Index)),
+        ("SenseNetAdminIndexIntegrity", RootPath + "/index-integrity", nameof(DashboardController.IndexIntegrity)),
         ("SenseNetAdminQueryDemo", RootPath + "/query-demo", nameof(DashboardController.QueryDemo)),
         ("SenseNetAdminCalculator", RootPath + "/calculator", nameof(DashboardController.Calculator))
     ];

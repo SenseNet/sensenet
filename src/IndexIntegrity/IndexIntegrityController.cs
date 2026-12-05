@@ -47,7 +47,10 @@ internal sealed class IndexIntegrityController(IndexIntegrityFileStore files, In
                     repairId = repair.Id,
                     status = repair.Status,
                     startedAtUtc = repair.StartedAtUtc,
-                    durationMs = repair.DurationMs
+                    durationMs = repair.DurationMs,
+                    repairMode = repair.RepairMode,
+                    repairKinds = repair.RepairKinds,
+                    selectedDifferences = SelectedDifferences(repair)
                 }).ToArray()
             }).ToArray()
         };
@@ -165,7 +168,18 @@ internal sealed class IndexIntegrityController(IndexIntegrityFileStore files, In
         var fingerprint = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
             new { checkId, selection }, IndexIntegrityFileStore.Json)));
         var reserved = files.Reserve(new(checkId ?? id, id, capability.SourceId, provider.ProviderId,
-            provider.RepairFormatVersion, User.LoggedInUser.Id, key, fingerprint, clock.GetUtcNow()));
+            provider.RepairFormatVersion, User.LoggedInUser.Id, key, fingerprint, clock.GetUtcNow())
+        {
+            RepairMode = selection switch
+            {
+                null => null,
+                { SelectsAll: true } => "all",
+                { DifferenceIds: not null } => "differenceIds",
+                _ => "kinds"
+            },
+            RepairKinds = selection?.Kinds?.Select(kind => kind.ToString()).ToArray(),
+            RequestedDifferenceCount = selection?.DifferenceIds?.LongLength
+        });
         if (reserved.Run == null)
             return Reject(reserved.Error == "check_not_found" ? StatusCodes.Status404NotFound :
                 StatusCodes.Status409Conflict, reserved.Error!);
@@ -205,9 +219,19 @@ internal sealed class IndexIntegrityController(IndexIntegrityFileStore files, In
         startedAtUtc = run.StartedAtUtc,
         finishedAtUtc = run.FinishedAtUtc,
         durationMs = run.DurationMs,
+        repairMode = run.RepairMode,
+        repairKinds = run.RepairKinds,
+        selectedDifferences = SelectedDifferences(run),
         error = run.Error,
         summary = run.Summary is { } summary ? JToken.Parse(summary.GetRawText()) : null
     };
+
+    private static long? SelectedDifferences(IntegrityRun run) =>
+        run.Summary is { ValueKind: JsonValueKind.Object } summary &&
+        summary.TryGetProperty("selectedDifferences", out var selected) &&
+        selected.ValueKind == JsonValueKind.Number && selected.TryGetInt64(out var count)
+            ? count
+            : run.RequestedDifferenceCount;
 
     private object Reject(int status, string error)
     {
