@@ -42,6 +42,7 @@ internal sealed class IndexIntegrityController(IndexIntegrityFileStore files, In
                 status = run.Check.Status,
                 startedAtUtc = run.Check.StartedAtUtc,
                 durationMs = run.Check.DurationMs,
+                differences = SummaryCount(run.Check, "differences"),
                 repairs = run.Repairs.Select(repair => new
                 {
                     repairId = repair.Id,
@@ -50,7 +51,8 @@ internal sealed class IndexIntegrityController(IndexIntegrityFileStore files, In
                     durationMs = repair.DurationMs,
                     repairMode = repair.RepairMode,
                     repairKinds = repair.RepairKinds,
-                    selectedDifferences = SelectedDifferences(repair)
+                    selectedDifferences = SelectedDifferences(repair),
+                    repairedVersions = SummaryCount(repair, "repairedVersions")
                 }).ToArray()
             }).ToArray()
         };
@@ -227,11 +229,14 @@ internal sealed class IndexIntegrityController(IndexIntegrityFileStore files, In
     };
 
     private static long? SelectedDifferences(IntegrityRun run) =>
+        SummaryCount(run, "selectedDifferences") ?? run.RequestedDifferenceCount;
+
+    private static long? SummaryCount(IntegrityRun run, string propertyName) =>
         run.Summary is { ValueKind: JsonValueKind.Object } summary &&
-        summary.TryGetProperty("selectedDifferences", out var selected) &&
-        selected.ValueKind == JsonValueKind.Number && selected.TryGetInt64(out var count)
+        summary.TryGetProperty(propertyName, out var value) &&
+        value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var count)
             ? count
-            : run.RequestedDifferenceCount;
+            : null;
 
     private object Reject(int status, string error)
     {

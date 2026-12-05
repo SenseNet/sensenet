@@ -135,6 +135,11 @@ public class IndexIntegrityControllerTests : ODataTestBase
                 Assert.AreEqual(3, provider.Writes.Count);
                 Assert.AreEqual(provider.Writes[2].Length,
                     files.Read(checkId, failedId)!.Summary!.Value.GetProperty("repairedVersions").GetInt32());
+                var repairs = (await GetRunsAsync()).Single().GetProperty("repairs").EnumerateArray();
+                var repairedVersionsByRun = repairs.ToDictionary(item => item.GetProperty("repairId").GetGuid(),
+                    item => item.GetProperty("repairedVersions").GetInt64());
+                Assert.AreEqual(126L, repairedVersionsByRun[repairId]);
+                Assert.AreEqual((long)provider.Writes[2].Length, repairedVersionsByRun[failedId]);
             }
             finally
             {
@@ -320,6 +325,7 @@ public class IndexIntegrityControllerTests : ODataTestBase
 
                 var listed = (await GetRunsAsync()).Single();
                 Assert.AreEqual(checkId, listed.GetProperty("checkId").GetGuid());
+                Assert.AreEqual(3L, listed.GetProperty("differences").GetInt64());
                 AssertListedRunState(listed, fileStore.Read(checkId, checkId)!);
                 Assert.IsFalse(listed.TryGetProperty("repairIds", out _));
                 var listedRepairs = listed.GetProperty("repairs").EnumerateArray().ToArray();
@@ -332,6 +338,7 @@ public class IndexIntegrityControllerTests : ODataTestBase
                 Assert.AreEqual(1L, countByRepair[repairId]);
                 Assert.AreEqual(1L, countByRepair[repairByKindId]);
                 Assert.AreEqual(3L, countByRepair[allRepairId]);
+                Assert.AreEqual(4L, listedRepairs.Sum(run => run.GetProperty("repairedVersions").GetInt64()));
                 var listedById = listedRepairs.Single(run => run.GetProperty("repairId").GetGuid() == repairId);
                 CollectionAssert.AreEqual(new[] { "NotInIndex" },
                     listedById.GetProperty("repairKinds").EnumerateArray().Select(kind => kind.GetString()).ToArray());
@@ -393,6 +400,7 @@ public class IndexIntegrityControllerTests : ODataTestBase
                 Assert.IsNull(fileStore.Read(checkId, checkId));
                 var remaining = (await GetRunsAsync()).Single();
                 Assert.AreEqual(nextId, remaining.GetProperty("checkId").GetGuid());
+                Assert.AreEqual(0L, remaining.GetProperty("differences").GetInt64());
                 Assert.AreEqual(0, remaining.GetProperty("repairs").GetArrayLength());
 
                 var emptyDownload = await RequestAsync(HttpMethods.Get, Route + "GetReport", $"?checkId={nextId:D}");

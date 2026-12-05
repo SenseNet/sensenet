@@ -63,8 +63,7 @@ function durationLabel(run) {
 const ageUnits = [
     { name: "day", seconds: 86400 },
     { name: "hour", seconds: 3600 },
-    { name: "minute", seconds: 60 },
-    { name: "second", seconds: 1 }
+    { name: "minute", seconds: 60 }
 ];
 
 function ageLabel(startedAt, now = Date.now()) {
@@ -325,8 +324,11 @@ function openWorkspace(root) {
     function renderHistory() {
         setStartedAt(control("check-started"), checkRun?.startedAtUtc);
         control("check-duration").textContent = durationLabel(checkRun);
+        const checkDifferences = checkRun?.summary?.differences ?? checkRun?.differences;
+        control("check-differences").textContent = checkDifferences?.toLocaleString() ?? "—";
         showStatus(root, checkRun?.status, checkRun ? statuses[checkRun.status] : "No checks yet");
         const body = document.createDocumentFragment();
+        let totalRepairedVersions = null;
         for (const repair of repairRuns) {
             const row = document.createElement("tr");
             const name = document.createElement("th");
@@ -344,8 +346,13 @@ function openWorkspace(root) {
             const count = repair.selectedDifferences ?? repair.summary?.selectedDifferences;
             row.insertCell().textContent = count?.toLocaleString() ?? "—";
             body.append(row);
+            const repaired = repair.summary?.repairedVersions ?? repair.repairedVersions;
+            if (repaired != null) totalRepairedVersions = (totalRepairedVersions ?? 0) + repaired;
         }
         control("repair-rows").replaceChildren(body);
+        const result = control("result");
+        result.hidden = totalRepairedVersions === null;
+        result.textContent = result.hidden ? "" : `${countLabel(totalRepairedVersions, "version")} repaired in total`;
     }
 
     function renderRun(run) {
@@ -357,22 +364,8 @@ function openWorkspace(root) {
             checkRun = run;
         }
         renderHistory();
-        const active = isActive(run);
-        control("progress").hidden = !active;
+        control("progress").hidden = !isActive(run);
 
-        const result = control("result");
-        const summary = run?.summary;
-        const parts = [];
-        if (run?.repairId && summary) {
-            parts.push(`${countLabel(summary.repairedVersions, "version")} repaired`);
-            if (!active) {
-                for (const [status, count] of Object.entries(summary.countsByStatus ?? {})) {
-                    parts.push(`${status.replaceAll("_", " ")} (${count.toLocaleString()})`);
-                }
-            }
-        }
-        result.textContent = parts.join(" · ");
-        result.hidden = !parts.length;
         if (run?.status === "failed" || run?.status === "interrupted") {
             showError(errors[run.error ?? run.status] ?? "The operation failed.");
         }

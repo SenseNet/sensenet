@@ -30,11 +30,11 @@ The operations are available on the repository root to sensenet administrators. 
 
 Send `{"checkId":"{checkId}","kinds":"All"}` to select every difference in the report. The keyword is case-insensitive and can also be the sole value in the `kinds` array. An empty report completes with zero selected differences.
 
-`GetRuns` returns `status`, `startedAtUtc` in UTC, and `durationMs` in milliseconds for each check and repair. The start time is `null` until the run starts. Duration is recorded when a started run ends. A check without repairs has an empty `repairs` array.
+`GetRuns` returns `status`, `startedAtUtc` in UTC, and `durationMs` in milliseconds for each check and repair. The start time is `null` until the run starts. Duration is recorded when a started run ends. Each check includes the original `differences` count once the report is available. A check without repairs has an empty `repairs` array.
 
 `GetRuns` and the repair status include `repairMode` (`differenceIds`, `kinds`, or `all`) and `repairKinds` when specific kinds are known. Repairs created before selection metadata was recorded have no mode or kinds.
 
-The repair entry also includes `selectedDifferences`. It is available on submission for an explicit list of IDs and after validation for selections by kind or for the whole report.
+The repair entry also includes `selectedDifferences`. It is available on submission for an explicit list of IDs and after validation for selections by kind or for the whole report. `GetRuns` includes the saved `repairedVersions` count for each repair, including committed versions from a repair that failed or was interrupted.
 
 The POSTs accept an optional `Idempotency-Key` while the original run is retained. An active integrity run for the same index or an incompatible repair report returns `409`. A provider that lacks the requested operation returns `501`. Use explicit difference IDs for a selection made in a filtered report view.
 
