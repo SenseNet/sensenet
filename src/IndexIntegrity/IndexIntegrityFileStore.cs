@@ -6,9 +6,11 @@ using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Logging;
 using SenseNet.ContentRepository.Search.Indexing.Integrity;
+using SenseNet.Search.Indexing.Integrity;
 
 namespace SenseNet.OData.Operations.IndexIntegrity;
 
@@ -144,6 +146,61 @@ internal sealed class IndexIntegrityFileStore(IWebHostEnvironment environment, I
             _readers[checkId] = _readers.GetValueOrDefault(checkId) + 1;
             return new(stream, () => ReleaseReport(checkId));
         }
+    }
+
+    public async Task<(string Kind, long Found, long Repaired)[]> GetDifferenceTypesAsync(IntegrityRun check,
+        ReportLease report, CancellationToken cancel)
+    {
+        IntegrityRun[] repairs;
+        lock (_sync)
+            repairs = AllStates(check.CheckId).Where(run => run.IsRepair && !run.Active).ToArray();
+
+        var repairedIds = new HashSet<long>();
+        foreach (var repair in repairs)
+        {
+            var path = RepairPath(repair);
+            if (!File.Exists(path))
+                continue;
+            using var reader = File.OpenText(path);
+            while (await reader.ReadLineAsync(cancel).ConfigureAwait(false) is { } line)
+            {
+                try
+                {
+                    if (JsonSerializer.Deserialize<IndexIntegrityRepairItem>(line, Json) is
+                        { Status: "repaired" or "already_repaired" } result)
+                        repairedIds.Add(result.DifferenceId);
+                }
+                catch (JsonException) when (repair.Status != "completed" && reader.EndOfStream)
+                {
+                    // An interrupted repair can leave an incomplete final result.
+                    break;
+                }
+            }
+        }
+
+        var found = check.Summary is { } summary && summary.TryGetProperty("countsByKind", out var counts)
+            ? counts.Deserialize<Dictionary<DifferenceKind, long>>(Json)
+            : null;
+        var countFound = found == null;
+        found ??= new Dictionary<DifferenceKind, long>();
+        var repaired = new Dictionary<DifferenceKind, long>();
+        if (countFound || repairedIds.Count > 0)
+        {
+            await foreach (var row in IndexIntegrityReportWriter.ReadSelectionAsync(report.Stream, check,
+                IntegritySelectionRequest.All, cancel).ConfigureAwait(false))
+            {
+                if (countFound)
+                    found[row.Kind] = found.GetValueOrDefault(row.Kind) + 1;
+                if (repairedIds.Remove(row.DifferenceId))
+                    repaired[row.Kind] = repaired.GetValueOrDefault(row.Kind) + 1;
+                if (!countFound && repairedIds.Count == 0)
+                    break;
+            }
+        }
+
+        return found.Select(pair => (Kind: pair.Key.ToString(), Found: pair.Value,
+                Repaired: repaired.GetValueOrDefault(pair.Key)))
+            .OrderBy(item => item.Kind, StringComparer.Ordinal).ToArray();
     }
 
     public void Recover()

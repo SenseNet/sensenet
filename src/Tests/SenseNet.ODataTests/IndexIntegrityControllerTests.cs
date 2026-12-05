@@ -125,6 +125,9 @@ public class IndexIntegrityControllerTests : ODataTestBase
                     .Select(item => item.VersionId!.Value).ToArray());
                 Assert.AreEqual(new IndexIntegrityRepairItem(130, 129, "already_repaired"), results[129]);
                 Assert.AreEqual(new IndexIntegrityRepairItem(131, 129, "manual_review_required"), results[130]);
+                var types = await GetDifferenceTypesAsync(checkId);
+                Assert.AreEqual(131L, types.Sum(type => type.GetProperty("found").GetInt64()));
+                Assert.AreEqual(127L, types.Sum(type => type.GetProperty("repaired").GetInt64()));
 
                 provider.FailRead = 4;
                 var failed = await RequestAsync(HttpMethods.Post, Route + "Repair", body: body);
@@ -210,6 +213,11 @@ public class IndexIntegrityControllerTests : ODataTestBase
                 var statusSummary = statusJson.RootElement.GetProperty("summary");
                 Assert.AreEqual(3L, statusSummary.GetProperty("differences").GetInt64());
                 Assert.IsFalse(statusSummary.TryGetProperty("type", out _));
+                var initialTypes = await GetDifferenceTypesAsync(checkId);
+                CollectionAssert.AreEquivalent(new[] { "DifferentVersionTimestamp", "InvalidField", "NotInIndex" },
+                    initialTypes.Select(type => type.GetProperty("kind").GetString()).ToArray());
+                Assert.IsTrue(initialTypes.All(type => type.GetProperty("found").GetInt64() == 1 &&
+                    type.GetProperty("repaired").GetInt64() == 0));
 
                 var download = await RequestAsync(HttpMethods.Get, Route + "GetReport", $"?checkId={checkId:D}&$format=table");
                 Assert.AreEqual(200, download.Response.StatusCode, ResponseText(download));
@@ -309,6 +317,10 @@ public class IndexIntegrityControllerTests : ODataTestBase
                 Assert.AreEqual(2L, counts.GetProperty("repaired").GetInt64());
                 Assert.AreEqual(1L, counts.GetProperty("already_repaired").GetInt64());
                 Assert.AreEqual(repairCalls + 2, fake.RepairCalls);
+                var repairedTypes = await GetDifferenceTypesAsync(checkId);
+                Assert.AreEqual(3, repairedTypes.Length);
+                Assert.IsTrue(repairedTypes.All(type => type.GetProperty("found").GetInt64() == 1 &&
+                    type.GetProperty("repaired").GetInt64() == 1));
                 var allResultsPath = fileStore.RepairPath(fileStore.Read(checkId, allRepairId)!);
                 CollectionAssert.AreEqual(new[]
                 {
@@ -378,6 +390,10 @@ public class IndexIntegrityControllerTests : ODataTestBase
                 var legacyRepair = await RequestAsync(HttpMethods.Post, Route + "Repair", body: repairBody);
                 Assert.AreEqual(202, legacyRepair.Response.StatusCode, ResponseText(legacyRepair));
                 await WaitForCompletion(fileStore, checkId, Body(legacyRepair).GetProperty("repairId").GetGuid());
+                var legacyType = (await GetDifferenceTypesAsync(checkId)).Single();
+                Assert.AreEqual("NotInIndex", legacyType.GetProperty("kind").GetString());
+                Assert.AreEqual(1L, legacyType.GetProperty("found").GetInt64());
+                Assert.AreEqual(1L, legacyType.GetProperty("repaired").GetInt64());
 
                 fake.ProviderId = "replacement";
                 var incompatible = await RequestAsync(HttpMethods.Post, Route + "Repair", body: repairBody);
@@ -417,6 +433,7 @@ public class IndexIntegrityControllerTests : ODataTestBase
                 Assert.AreEqual(200, emptyStatus.Response.StatusCode, ResponseText(emptyStatus));
                 Assert.AreEqual(0, Body(emptyStatus).GetProperty("summary").GetProperty("selectedDifferences").GetInt32());
                 Assert.AreEqual(0L, Body(emptyStatus).GetProperty("selectedDifferences").GetInt64());
+                Assert.AreEqual(0, (await GetDifferenceTypesAsync(nextId)).Length);
             }
             finally
             {
@@ -426,6 +443,13 @@ public class IndexIntegrityControllerTests : ODataTestBase
                     Directory.Delete(root, recursive: true);
             }
         });
+    }
+
+    private async System.Threading.Tasks.Task<JsonElement[]> GetDifferenceTypesAsync(Guid checkId)
+    {
+        var response = await RequestAsync(HttpMethods.Get, Route + "GetReport", $"?checkId={checkId:D}&view=types");
+        Assert.AreEqual(200, response.Response.StatusCode, ResponseText(response));
+        return Body(response).GetProperty("types").EnumerateArray().ToArray();
     }
 
     private async System.Threading.Tasks.Task<JsonElement[]> GetRunsAsync()

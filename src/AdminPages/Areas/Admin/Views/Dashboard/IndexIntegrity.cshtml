@@ -50,6 +50,33 @@
         <p class="error" role="alert" data-error hidden></p>
     </section>
 
+    <section class="panel" aria-labelledby="types-heading" data-types hidden>
+        <h2 id="types-heading">Difference types</h2>
+        <p data-types-message hidden></p>
+        <fieldset class="integrity-fieldset" aria-labelledby="types-heading" data-types-editor disabled>
+            <div class="integrity-table-wrap" tabindex="0" data-types-table hidden>
+                <table class="integrity-table integrity-types-table" aria-labelledby="types-heading">
+                    <thead>
+                        <tr>
+                            <th scope="col">Select</th>
+                            <th scope="col">Type</th>
+                            <th scope="col">Found</th>
+                            <th scope="col">Repaired</th>
+                        </tr>
+                    </thead>
+                    <tbody data-types-rows></tbody>
+                </table>
+            </div>
+            <div class="integrity-actions integrity-types-actions">
+                <span data-types-count aria-live="polite">0 differences selected</span>
+                <div class="integrity-types-buttons">
+                    <button class="integrity-button" type="button" data-types-repair disabled>Repair</button>
+                    <button class="integrity-button integrity-secondary" type="button" data-types-repair-all disabled>Repair All</button>
+                </div>
+            </div>
+        </fieldset>
+    </section>
+
     <section class="panel" aria-labelledby="differences-heading" data-report hidden>
         <fieldset class="integrity-fieldset" aria-labelledby="differences-heading" data-editor disabled>
             <div class="integrity-bar">

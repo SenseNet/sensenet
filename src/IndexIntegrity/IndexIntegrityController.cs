@@ -134,6 +134,16 @@ internal sealed class IndexIntegrityController(IndexIntegrityFileStore files, In
         if (lease == null)
             return Reject(StatusCodes.Status404NotFound, "report_not_found");
 
+        if (view == "types")
+        {
+            var types = await files.GetDifferenceTypesAsync(run, lease, HttpContext.RequestAborted).ConfigureAwait(false);
+            return new
+            {
+                types = types.Select(item => new { kind = item.Kind, found = item.Found, repaired = item.Repaired })
+                    .ToArray()
+            };
+        }
+
         var (contentType, fileName) = lease.IsCsv
             ? ("text/csv; charset=utf-8", IndexIntegrityFileStore.ReportFileName)
             : ("application/x-ndjson", IndexIntegrityFileStore.JsonReportFileName);

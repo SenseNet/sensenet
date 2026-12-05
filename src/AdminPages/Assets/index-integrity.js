@@ -229,11 +229,15 @@ function openWorkspace(root) {
     const control = name => root.querySelector(`[data-${name}]`);
     const startButton = control("start");
     const repairButton = control("repair");
+    const typeRepairButton = control("types-repair");
+    const typeRepairAllButton = control("types-repair-all");
     const refreshButton = control("refresh");
     const filter = control("filter");
     const prev = control("prev");
     const next = control("next");
     const selected = new Set();
+    const selectedKinds = new Set();
+    const repairableByKind = new Map();
     const pageSize = 25;
     let checkId;
     let checkRun;
@@ -319,6 +323,49 @@ function openWorkspace(root) {
         control("editor").disabled = working || !ready;
         repairButton.disabled = !selected.size || working || !ready;
         repairButton.textContent = `Repair selected (${selected.size.toLocaleString()})`;
+        const typeCount = [...selectedKinds].reduce((count, kind) => count + (repairableByKind.get(kind) ?? 0), 0);
+        control("types-editor").disabled = working || !ready;
+        typeRepairButton.disabled = !typeCount || working || !ready;
+        typeRepairAllButton.disabled = working || !ready;
+        control("types-count").textContent = `${countLabel(typeCount, "difference")} selected`;
+    }
+
+    function renderTypes(types) {
+        repairableByKind.clear();
+        for (const row of rows) {
+            if (row.repairable) repairableByKind.set(row.kind, (repairableByKind.get(row.kind) ?? 0) + 1);
+        }
+        for (const kind of selectedKinds) {
+            if (!repairableByKind.has(kind)) selectedKinds.delete(kind);
+        }
+
+        const body = document.createDocumentFragment();
+        for (const { kind, found, repaired } of types ?? []) {
+            const row = document.createElement("tr");
+            const checkbox = document.createElement("input");
+            checkbox.type = "checkbox";
+            checkbox.disabled = !repairableByKind.has(kind);
+            checkbox.checked = selectedKinds.has(kind);
+            checkbox.setAttribute("aria-label", `Select type ${kind}`);
+            checkbox.addEventListener("change", () => {
+                if (checkbox.checked) selectedKinds.add(kind);
+                else selectedKinds.delete(kind);
+                updateControls();
+            });
+            row.insertCell().append(checkbox);
+            row.insertCell().textContent = kind;
+            row.insertCell().textContent = found.toLocaleString();
+            row.insertCell().textContent = repaired.toLocaleString();
+            body.append(row);
+        }
+        control("types-rows").replaceChildren(body);
+        control("types-table").hidden = !types?.length;
+        control("types-editor").hidden = types == null;
+        const message = control("types-message");
+        message.textContent = types ? "No difference types found." : "Unable to load difference types.";
+        message.hidden = Boolean(types?.length);
+        control("types").hidden = false;
+        updateControls();
     }
 
     function renderHistory() {
@@ -414,22 +461,34 @@ function openWorkspace(root) {
         repairRuns = [];
         rows = null;
         selected.clear();
+        selectedKinds.clear();
+        repairableByKind.clear();
         page = 0;
         filter.value = "";
+        control("types").hidden = true;
         control("report").hidden = true;
     }
 
     async function showReport() {
-        const removed = new Set(attempts().flatMap(([, attempt]) => attempt.completed ? attempt.ids : []));
-        const cached = read(reportKey);
-        if (rows || cached?.checkId === checkId) {
-            rows = (rows ?? cached.rows).filter(row => !removed.has(row.id));
+        const typesRequest = get("GetReport", { checkId, view: "types" })
+            .then(async response => response.status === 200 ? (await response.json()).types : null)
+            .catch(() => null);
+        const completed = attempts().map(([, attempt]) => attempt).filter(attempt => attempt.completed);
+        if (completed.some(attempt => attempt.all)) {
+            rows = [];
+            selected.clear();
         } else {
-            const report = await get("GetReport", { checkId });
-            if (report.status !== 200) throw new Error("The comparison report is not ready.");
-            rows = await readReport(report, removed);
+            const removed = new Set(completed.flatMap(attempt => attempt.ids));
+            const cached = read(reportKey);
+            if (rows || cached?.checkId === checkId) {
+                rows = (rows ?? cached.rows).filter(row => !removed.has(row.id));
+            } else {
+                const report = await get("GetReport", { checkId });
+                if (report.status !== 200) throw new Error("The comparison report is not ready.");
+                rows = await readReport(report, removed);
+            }
+            for (const id of removed) selected.delete(id);
         }
-        for (const id of removed) selected.delete(id);
         save(reportKey, { checkId, rows });
         const type = filter.value;
         const kinds = [...new Set(rows.map(row => row.kind))].sort();
@@ -437,14 +496,24 @@ function openWorkspace(root) {
         filter.value = kinds.includes(type) ? type : "";
         control("report").hidden = false;
         renderRows();
+        renderTypes(await typesRequest);
+    }
+
+    function restoreSelection(attempt) {
+        if (attempt.all) return;
+        if (attempt.kinds) {
+            for (const kind of attempt.kinds) selectedKinds.add(kind);
+        } else {
+            for (const id of attempt.ids) selected.add(id);
+        }
     }
 
     function finishRepair(run, key, attempt) {
         if (run.status === "completed") {
-            save(key, { ids: attempt.ids, completed: true });
+            save(key, attempt.all ? { all: true, completed: true } : { ids: attempt.ids, completed: true });
         } else if (run.status === "failed" || run.status === "interrupted") {
             save(key, null);
-            for (const id of attempt.ids) selected.add(id);
+            restoreSelection(attempt);
         }
     }
 
@@ -466,16 +535,17 @@ function openWorkspace(root) {
         let run;
         try {
             const requestKey = key.slice(key.lastIndexOf(":") + 1);
-            run = await post("Repair", { checkId, differenceIds: attempt.ids }, requestKey);
+            const selection = attempt.all ? { kinds: "All" } : { differenceIds: attempt.ids };
+            run = await post("Repair", { checkId, ...selection }, requestKey);
         } catch (error) {
             // A lost response can be retried with the same key. An explicit rejection ends this attempt.
-            if ([400, 404, 409, 501].includes(error.status)) {
+            if ([400, 404, 409, 413, 501].includes(error.status)) {
                 save(key, null);
-                for (const id of attempt.ids) selected.add(id);
+                restoreSelection(attempt);
             }
             throw error;
         }
-        save(key, { ids: attempt.ids, repairId: run.repairId });
+        save(key, { ...attempt, repairId: run.repairId });
         return run;
     }
 
@@ -537,14 +607,23 @@ function openWorkspace(root) {
         useCheck(run.checkId);
         await track(run);
     }));
-    repairButton.addEventListener("click", () => perform(async () => {
-        const requestKey = Array.from(crypto.getRandomValues(new Uint8Array(16)),
-            byte => byte.toString(16).padStart(2, "0")).join("");
-        const key = `${repairPrefix}${checkId}:${requestKey}`;
-        const attempt = { ids: [...selected] };
-        save(key, attempt);
-        await track(await submitRepair(key, attempt));
-    }));
+    function startRepair(attempt) {
+        if (!attempt.all && !attempt.ids.length) return;
+        return perform(async () => {
+            const requestKey = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+                byte => byte.toString(16).padStart(2, "0")).join("");
+            const key = `${repairPrefix}${checkId}:${requestKey}`;
+            save(key, attempt);
+            await track(await submitRepair(key, attempt));
+        });
+    }
+
+    repairButton.addEventListener("click", () => startRepair({ ids: [...selected] }));
+    typeRepairButton.addEventListener("click", () => {
+        const ids = rows.filter(row => row.repairable && selectedKinds.has(row.kind)).map(row => row.id);
+        startRepair({ ids, kinds: [...selectedKinds] });
+    });
+    typeRepairAllButton.addEventListener("click", () => startRepair({ all: true }));
     refreshButton.addEventListener("click", () => perform(refresh, true));
     filter.addEventListener("change", () => {
         page = 0;

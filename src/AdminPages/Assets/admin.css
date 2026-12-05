@@ -193,6 +193,10 @@ h2 { margin: 0; font-size: .95rem; }
 .integrity-run-table tbody th { border-top: 1px solid #e6ebf2; background: transparent; color: inherit; }
 .integrity-run-table .integrity-badge { white-space: nowrap; }
 .integrity-run-table :is(th, td):nth-child(6) { text-align: end; }
+.integrity-types-table :is(th, td):first-child { width: 1%; }
+.integrity-types-table :is(th, td):nth-child(n+3) { width: 7rem; text-align: end; font-variant-numeric: tabular-nums; }
+.integrity-types-actions { justify-content: flex-end; align-items: flex-start; margin-top: 1rem; }
+.integrity-types-buttons { display: grid; gap: .45rem; }
 @media (min-width: 48rem) {
     .integrity-age { display: inline; margin: 0 0 0 .45rem; }
 }
