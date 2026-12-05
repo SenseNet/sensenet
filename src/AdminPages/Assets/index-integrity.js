@@ -211,6 +211,20 @@ async function readReport(response, removed) {
     return rows;
 }
 
+function sortByVersionId(rows) {
+    for (const row of rows) {
+        const versionId = Number(row.versionId);
+        row.versionId = Number.isSafeInteger(versionId) && versionId > 0 ? versionId : null;
+    }
+
+    const missingVersionId = Number.MAX_VALUE;
+    rows.sort((left, right) => {
+        const leftVersionId = left.versionId ?? missingVersionId;
+        const rightVersionId = right.versionId ?? missingVersionId;
+        return leftVersionId - rightVersionId || left.id - right.id;
+    });
+}
+
 function displayValue(value) {
     if (value === null || value === undefined || value === "") return "—";
     return typeof value === "object" ? JSON.stringify(value) : String(value);
@@ -326,7 +340,7 @@ function openWorkspace(root) {
         const typeCount = [...selectedKinds].reduce((count, kind) => count + (repairableByKind.get(kind) ?? 0), 0);
         control("types-editor").disabled = working || !ready;
         typeRepairButton.disabled = !typeCount || working || !ready;
-        typeRepairAllButton.disabled = working || !ready;
+        typeRepairAllButton.disabled = !rows?.length || working || !ready;
         control("types-count").textContent = `${countLabel(typeCount, "difference")} selected`;
     }
 
@@ -479,13 +493,18 @@ function openWorkspace(root) {
             selected.clear();
         } else {
             const removed = new Set(completed.flatMap(attempt => attempt.ids));
-            const cached = read(reportKey);
-            if (rows || cached?.checkId === checkId) {
-                rows = (rows ?? cached.rows).filter(row => !removed.has(row.id));
+            if (rows) {
+                rows = rows.filter(row => !removed.has(row.id));
             } else {
-                const report = await get("GetReport", { checkId });
-                if (report.status !== 200) throw new Error("The comparison report is not ready.");
-                rows = await readReport(report, removed);
+                const cached = read(reportKey);
+                if (cached?.checkId === checkId) {
+                    rows = cached.rows.filter(row => !removed.has(row.id));
+                } else {
+                    const report = await get("GetReport", { checkId });
+                    if (report.status !== 200) throw new Error("The comparison report is not ready.");
+                    rows = await readReport(report, removed);
+                }
+                sortByVersionId(rows);
             }
             for (const id of removed) selected.delete(id);
         }
