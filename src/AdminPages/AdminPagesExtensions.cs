@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -51,13 +52,27 @@ public static class AdminPagesExtensions
 
 internal sealed class AdminAssetsStartupFilter : IStartupFilter
 {
+    private const string AssetPath = AdminPagesExtensions.RootPath + "/assets";
+    private const string IndexIntegrityScript = "index-integrity.js";
+    private static readonly EmbeddedFileProvider AssetFiles =
+        new(typeof(AdminAssetsStartupFilter).Assembly, "SenseNet.AdminPages.Assets");
+
+    internal static string IndexIntegrityScriptUrl { get; } =
+        $"~{AssetPath}/{IndexIntegrityScript}?v={GetAssetVersion(IndexIntegrityScript)}";
+
     public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
     {
         app.UseStaticFiles(new StaticFileOptions
         {
-            RequestPath = AdminPagesExtensions.RootPath + "/assets",
-            FileProvider = new EmbeddedFileProvider(typeof(AdminPagesExtensions).Assembly, "SenseNet.AdminPages.Assets")
+            RequestPath = AssetPath,
+            FileProvider = AssetFiles
         });
         next(app);
     };
+
+    private static string GetAssetVersion(string name)
+    {
+        using var stream = AssetFiles.GetFileInfo(name).CreateReadStream();
+        return Convert.ToHexString(SHA256.HashData(stream));
+    }
 }

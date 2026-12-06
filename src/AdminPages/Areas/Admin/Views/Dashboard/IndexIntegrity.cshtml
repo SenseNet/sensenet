@@ -1,13 +1,14 @@
 @using Microsoft.AspNetCore.Antiforgery
+@using SenseNet.AdminPages
 @using RepositoryUser = SenseNet.ContentRepository.User
 @inject IAntiforgery Antiforgery
 @{
-    ViewData["Title"] = "Index Integrity";
+    ViewData["Title"] = "I3C2";
     var tokens = Antiforgery.GetAndStoreTokens(Context);
 }
 
 <a class="integrity-back" asp-route="SenseNetAdminDashboard">← Dashboard</a>
-<h1>Index Integrity</h1>
+<h1>Integrated Index Integrity and Consistency Checker</h1>
 
 <div class="integrity-workspace" data-integrity-page
      data-api="@Url.Content("~/odata.svc/('Root')/IndexIntegrity/")" data-user="@RepositoryUser.Current.Id"
@@ -51,7 +52,7 @@
     </section>
 
     <section class="panel" aria-labelledby="types-heading" data-types hidden>
-        <h2 id="types-heading">Difference types</h2>
+        <h2 id="types-heading">Repair by difference types</h2>
         <p data-types-message hidden></p>
         <fieldset class="integrity-fieldset" aria-labelledby="types-heading" data-types-editor disabled>
             <div class="integrity-table-wrap" tabindex="0" data-types-table hidden>
@@ -80,7 +81,7 @@
     <section class="panel" aria-labelledby="differences-heading" data-report hidden>
         <fieldset class="integrity-fieldset" aria-labelledby="differences-heading" data-editor disabled>
             <div class="integrity-bar">
-                <h2 id="differences-heading">Differences <span class="integrity-count" data-count></span></h2>
+                <h2 id="differences-heading">Repair based on specific selection <span class="integrity-count" data-count></span></h2>
                 <div class="integrity-actions" data-selection-tools>
                     <label class="integrity-filter">Type <select data-filter></select></label>
                     <button class="integrity-button" type="button" data-repair disabled>Repair selected (0)</button>
@@ -111,4 +112,4 @@
     </section>
 
 </div>
-<script type="module" src="~/admin/assets/index-integrity.js"></script>
+<script type="module" src="@Url.Content(AdminAssetsStartupFilter.IndexIntegrityScriptUrl)"></script>

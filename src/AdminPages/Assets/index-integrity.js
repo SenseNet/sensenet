@@ -66,7 +66,7 @@ const ageUnits = [
     { name: "minute", seconds: 60 }
 ];
 
-function ageLabel(startedAt, now = Date.now()) {
+function ageLabel(startedAt, now) {
     const elapsed = Math.floor((now - Date.parse(startedAt)) / 1000);
     const index = ageUnits.findIndex(unit => elapsed >= unit.seconds);
     if (index < 0) return "Just now";
@@ -77,18 +77,23 @@ function ageLabel(startedAt, now = Date.now()) {
     return remainder ? `${primary} and ${countLabel(remainder, second.name)} ago` : `${primary} ago`;
 }
 
-function setStartedAt(container, startedAt) {
+function setStartedAt(container, startedAt, relativeTimeAsOf) {
     if (!startedAt) {
         container.textContent = "—";
         return;
     }
-    if (container.firstElementChild?.dateTime === startedAt) return;
+    const label = ageLabel(startedAt, relativeTimeAsOf);
+    if (container.firstElementChild?.dateTime === startedAt) {
+        const age = container.lastElementChild;
+        if (age.textContent !== label) age.textContent = label;
+        return;
+    }
     const time = document.createElement("time");
     time.dateTime = startedAt;
     time.textContent = dateLabel(new Date(startedAt));
     const age = document.createElement("small");
     age.className = "integrity-age";
-    age.textContent = ageLabel(startedAt);
+    age.textContent = label;
     container.replaceChildren(time, age);
 }
 
@@ -113,8 +118,10 @@ async function showCard(card) {
         const run = repair ?? check;
         const operation = repair ? "Repair" : "Check";
         showStatus(card, run?.status, run ? `${operation} · ${statuses[run.status]}` : "No checks yet");
-        const date = check?.startedAtUtc ? new Date(check.startedAtUtc).toLocaleString() : "";
-        card.querySelector("[data-detail]").textContent = date ? `Check started ${date}` : "";
+        if (check?.startedAtUtc) {
+            setStartedAt(card.querySelector("[data-check-started]"), check.startedAtUtc, Date.now());
+            card.querySelector("[data-detail]").hidden = false;
+        }
     } catch (error) {
         showStatus(card, "failed", error.status === 404 ? "Unavailable" : "Status unavailable");
     }
@@ -258,6 +265,7 @@ function openWorkspace(root) {
     let repairRuns = [];
     let rows;
     let page = 0;
+    let relativeTimeAsOf = Date.now();
     let working = false;
     let ready = false;
 
@@ -383,7 +391,7 @@ function openWorkspace(root) {
     }
 
     function renderHistory() {
-        setStartedAt(control("check-started"), checkRun?.startedAtUtc);
+        setStartedAt(control("check-started"), checkRun?.startedAtUtc, relativeTimeAsOf);
         control("check-duration").textContent = durationLabel(checkRun);
         const checkDifferences = checkRun?.summary?.differences ?? checkRun?.differences;
         control("check-differences").textContent = checkDifferences?.toLocaleString() ?? "—";
@@ -396,7 +404,7 @@ function openWorkspace(root) {
             name.scope = "row";
             name.textContent = "Repair";
             row.append(name);
-            setStartedAt(row.insertCell(), repair.startedAtUtc);
+            setStartedAt(row.insertCell(), repair.startedAtUtc, relativeTimeAsOf);
             row.insertCell().textContent = durationLabel(repair);
             const outcome = document.createElement("span");
             outcome.className = "integrity-badge";
@@ -570,6 +578,7 @@ function openWorkspace(root) {
 
     async function refresh() {
         const { checks } = await (await get("GetRuns")).json();
+        relativeTimeAsOf = Date.now();
         const retained = new Set(checks.map(check => check.checkId));
         for (const key of repairKeys()) {
             const id = key.slice(repairPrefix.length, key.lastIndexOf(":"));
@@ -656,13 +665,6 @@ function openWorkspace(root) {
         ++page;
         renderRows();
     });
-    setInterval(() => {
-        const now = Date.now();
-        for (const age of root.querySelectorAll(".integrity-age")) {
-            const label = ageLabel(age.previousElementSibling.dateTime, now);
-            if (age.textContent !== label) age.textContent = label;
-        }
-    }, 1000);
     perform(refresh, true);
 }
 

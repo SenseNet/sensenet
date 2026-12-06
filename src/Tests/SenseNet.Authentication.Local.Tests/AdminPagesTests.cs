@@ -1,5 +1,6 @@
 using System.Net;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
@@ -80,16 +81,25 @@ public partial class AdminPagesTests : TestBase
             StringAssert.Contains(html, WebUtility.HtmlEncode(User.Administrator.Username));
             StringAssert.Contains(html, pathBase + "/admin/logout");
             StringAssert.Contains(html, pathBase + "/admin/index-integrity");
-            StringAssert.Contains(html, pathBase + "/admin/query-demo?message=");
-            StringAssert.Contains(html, pathBase + "/admin/calculator");
+            var scriptLink = Regex.Match(html,
+                $"src=\"({Regex.Escape(pathBase)}/admin/assets/index-integrity\\.js\\?v=([0-9A-F]{{64}}))\"");
+            Assert.IsTrue(scriptLink.Success);
+            if (pathBase.Length == 0)
+            {
+                using var script = await client.GetAsync(scriptLink.Groups[1].Value);
+                Assert.AreEqual(HttpStatusCode.OK, script.StatusCode);
+                var content = await script.Content.ReadAsByteArrayAsync();
+                Assert.AreEqual(Convert.ToHexString(SHA256.HashData(content)), scriptLink.Groups[2].Value);
+            }
+            Assert.IsFalse(html.Contains("Demo pages", StringComparison.Ordinal));
+            Assert.IsFalse(html.Contains(pathBase + "/admin/query-demo", StringComparison.Ordinal));
+            Assert.IsFalse(html.Contains(pathBase + "/admin/calculator", StringComparison.Ordinal));
         }
 
         if (pathBase.Length == 0)
         {
             using var css = await client.GetAsync("/admin/assets/admin.css");
             Assert.AreEqual(HttpStatusCode.OK, css.StatusCode);
-            using var indexIntegrityScript = await client.GetAsync("/admin/assets/index-integrity.js");
-            Assert.AreEqual(HttpStatusCode.OK, indexIntegrityScript.StatusCode);
         }
 
         using var signedIn = await GetWithApiKey(client, pathBase + "/admin/login?returnUrl=" +
@@ -127,7 +137,7 @@ public partial class AdminPagesTests : TestBase
             StringAssert.Contains(html, "data-api=\"/portal/odata.svc/('Root')/IndexIntegrity/\"");
             StringAssert.Contains(html, "data-token-header=\"X-Admin-Token\"");
             StringAssert.Matches(html, new Regex("data-token=\"[^\"]+\""));
-            StringAssert.Contains(html, "src=\"/portal/admin/assets/index-integrity.js\"");
+            StringAssert.Matches(html, new Regex("src=\"/portal/admin/assets/index-integrity\\.js\\?v=[0-9A-F]{64}\""));
         });
 
     [DataTestMethod]
