@@ -22,14 +22,16 @@ internal sealed class DefaultIndexIntegrityProvider(IDataStore dataStore, IIndex
 
     public IndexIntegrityCapabilities GetCapabilities()
     {
+        var isIndexRunning = indexManager.Running;
+        var indexingEngine = indexManager.IndexingEngine;
         if (dataStore.DataProvider is not IIndexIntegrityDataSource dataSource ||
-            indexManager.IndexingEngine is not IIndexIntegrityEngine engine || indexManager.IndexingEngine.IndexIsCentralized)
-            return new(false, false, string.Empty);
+            indexingEngine is not IIndexIntegrityEngine engine || indexingEngine.IndexIsCentralized)
+            return new(false, false, string.Empty) { IsIndexRunning = isIndexRunning };
 
         var source = $"{dataSource.IntegrityDatabaseIdentity}\n{engine.IndexIdentity}";
         var sourceId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source)));
-        return new(indexManager.Running, indexManager.Running && indexManager is IndexManager &&
-            engine is IIndexIntegrityWriter, sourceId);
+        return new(true, indexManager is IndexManager && engine is IIndexIntegrityWriter, sourceId)
+            { IsIndexRunning = isIndexRunning };
     }
 
     public async Task<IndexIntegrityCheckResult> CheckAsync(IndexIntegrityWork work, Action<Difference> report,

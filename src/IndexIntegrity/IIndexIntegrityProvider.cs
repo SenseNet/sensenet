@@ -27,7 +27,12 @@ internal interface IIndexIntegrityVersionRepairProvider
         IReadOnlyCollection<int> versionIds, CancellationToken cancellationToken);
 }
 
-public sealed record IndexIntegrityCapabilities(bool CanCheck, bool CanRepair, string SourceId);
+public sealed record IndexIntegrityCapabilities(bool CanCheck, bool CanRepair, string SourceId)
+{
+    /// <summary>Indicates whether the configured index is currently running.</summary>
+    public bool IsIndexRunning { get; init; }
+}
+
 public sealed record IndexIntegrityWork(string ScratchDirectory, Action CheckCapacity);
 public sealed record IndexIntegrityPhase(DateTimeOffset StartedAtUtc, DateTimeOffset FinishedAtUtc,
     long DurationMs, DateTimeOffset? CapturedAtUtc = null);
