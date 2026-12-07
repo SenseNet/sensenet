@@ -206,7 +206,8 @@ public sealed class LoginController(IApiKeyManager apiKeys, IConfiguration confi
         {
             Username = username,
             ReturnUrl = returnUrl,
-            Error = "Sign-in failed. Check your credentials and try again."
+            Error = "Sign-in failed. Check your credentials and try again." +
+            " This page can only be used by members of the Administrators group."
         });
     }
 
