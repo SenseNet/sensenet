@@ -18,7 +18,6 @@ namespace SenseNet.AdminPages.Areas.Admin.Controllers;
 
 [Area("Admin")]
 [Route(AdminPagesExtensions.IndexIntegrityPath)]
-[SnRoles(N.R.Administrators)]
 public sealed class IndexIntegrityController(IServiceProvider services, IAntiforgery antiforgery,
     IOptions<AntiforgeryOptions> antiforgeryOptions) : Controller
 {

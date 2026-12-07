@@ -11,7 +11,6 @@ using RepositoryUser = SenseNet.ContentRepository.User;
 namespace SenseNet.AdminPages.Areas.Admin.Controllers;
 
 [Area("Admin")]
-[SnRoles(N.R.Administrators)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class DashboardController : Controller
 {
