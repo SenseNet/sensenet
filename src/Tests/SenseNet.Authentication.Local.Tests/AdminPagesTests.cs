@@ -134,7 +134,7 @@ public partial class AdminPagesTests : TestBase
             using var adminResponse = await GetWithApiKey(client, pagePath, adminKey.Value);
             Assert.AreEqual(HttpStatusCode.OK, adminResponse.StatusCode);
             var html = WebUtility.HtmlDecode(await adminResponse.Content.ReadAsStringAsync());
-            StringAssert.Contains(html, "data-api=\"/portal/odata.svc/('Root')/IndexIntegrity/\"");
+            StringAssert.Contains(html, "data-api=\"/portal/admin/index-integrity/\"");
             StringAssert.Contains(html, "data-token-header=\"X-Admin-Token\"");
             StringAssert.Matches(html, new Regex("data-token=\"[^\"]+\""));
             StringAssert.Matches(html, new Regex("src=\"/portal/admin/assets/index-integrity\\.js\\?v=[0-9A-F]{64}\""));
@@ -277,7 +277,8 @@ public partial class AdminPagesTests : TestBase
         });
 
     private static TestServer CreateServer(IApiKeyManager apiKeys, string pathBase,
-        Action<IServiceCollection>? configureServices = null, Action<IEndpointRouteBuilder>? configureEndpoints = null) =>
+        Action<IServiceCollection>? configureServices = null, Action<IEndpointRouteBuilder>? configureEndpoints = null,
+        bool apiOnly = false) =>
         new(new WebHostBuilder()
             .ConfigureServices(services =>
             {
@@ -285,7 +286,10 @@ public partial class AdminPagesTests : TestBase
                 services.AddAuthentication();
                 services.AddSenseNetPasswordValidation();
                 services.AddSingleton(apiKeys);
-                services.AddSenseNetAdminPages();
+                if (apiOnly)
+                    services.AddSenseNetIndexIntegrityApi();
+                else
+                    services.AddSenseNetAdminPages();
                 configureServices?.Invoke(services);
             })
             .Configure(app =>
@@ -297,7 +301,10 @@ public partial class AdminPagesTests : TestBase
                 app.UseSenseNetAuthentication();
                 app.UseEndpoints(endpoints =>
                 {
-                    endpoints.MapSenseNetAdminPages();
+                    if (apiOnly)
+                        endpoints.MapSenseNetIndexIntegrityApi();
+                    else
+                        endpoints.MapSenseNetAdminPages();
                     configureEndpoints?.Invoke(endpoints);
                 });
             }));

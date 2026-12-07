@@ -12,6 +12,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
+using SenseNet.AdminPages;
 using SenseNet.Configuration;
 using SenseNet.ContentRepository;
 using SenseNet.ContentRepository.Security.ApiKeys;
@@ -35,6 +36,7 @@ namespace SnWebApplication.Api.Sql.TokenAuth
         public void ConfigureServices(IServiceCollection services)
         {
             services.AddRazorPages();
+            services.AddSenseNetIndexIntegrityApi();
 
             JwtSecurityTokenHandler.DefaultMapInboundClaims = false;
 
@@ -160,6 +162,7 @@ namespace SnWebApplication.Api.Sql.TokenAuth
             app.UseEndpoints(endpoints =>
             {
                 endpoints.MapRazorPages();
+                endpoints.MapSenseNetIndexIntegrityApi();
 
                 endpoints.MapGet("/", async context =>
                 {

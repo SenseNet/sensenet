@@ -14,12 +14,13 @@ public static class AdminPagesExtensions
     internal const string RootPath = "/admin";
     internal const string LoginPath = RootPath + "/login";
     internal const string DashboardPath = RootPath + "/index";
+    internal const string IndexIntegrityPath = RootPath + "/index-integrity";
 
     private static readonly (string Name, string Path, string Action)[] DashboardRoutes =
     [
         ("SenseNetAdminDashboard", DashboardPath, nameof(DashboardController.Index)),
         ("SenseNetAdminHome", RootPath, nameof(DashboardController.Index)),
-        ("SenseNetAdminIndexIntegrity", RootPath + "/index-integrity", nameof(DashboardController.IndexIntegrity)),
+        ("SenseNetAdminIndexIntegrity", IndexIntegrityPath, nameof(DashboardController.IndexIntegrity)),
         ("SenseNetAdminQueryDemo", RootPath + "/query-demo", nameof(DashboardController.QueryDemo)),
         ("SenseNetAdminCalculator", RootPath + "/calculator", nameof(DashboardController.Calculator))
     ];
@@ -34,8 +35,19 @@ public static class AdminPagesExtensions
     public static IApplicationBuilder UseSenseNetAdminPageAuthentication(this IApplicationBuilder app) =>
         app.UseMiddleware<ApiKeyCookieMiddleware>();
 
+    public static IServiceCollection AddSenseNetIndexIntegrityApi(this IServiceCollection services)
+    {
+        services.AddControllers().AddApplicationPart(typeof(IndexIntegrityController).Assembly);
+        services.AddAntiforgery();
+        return services;
+    }
+
+    public static void MapSenseNetIndexIntegrityApi(this IEndpointRouteBuilder endpoints) =>
+        endpoints.MapControllers();
+
     public static void MapSenseNetAdminPages(this IEndpointRouteBuilder endpoints)
     {
+        endpoints.MapSenseNetIndexIntegrityApi();
         endpoints.MapAreaControllerRoute("SenseNetAdminLogin", "Admin", "admin/login",
             new { controller = "Login", action = "Index" });
         endpoints.MapAreaControllerRoute("SenseNetAdminLogout", "Admin", "admin/logout",

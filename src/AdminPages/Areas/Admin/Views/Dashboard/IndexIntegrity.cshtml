@@ -11,7 +11,7 @@
 <h1>Integrated Index Integrity and Consistency Checker</h1>
 
 <div class="integrity-workspace" data-integrity-page
-     data-api="@Url.Content("~/odata.svc/('Root')/IndexIntegrity/")" data-user="@RepositoryUser.Current.Id"
+     data-api="@Url.Content($"~{AdminPagesExtensions.IndexIntegrityPath}/")" data-user="@RepositoryUser.Current.Id"
      data-token-header="@tokens.HeaderName" data-token="@tokens.RequestToken">
     <section class="panel" aria-labelledby="run-heading">
         <div class="integrity-bar">

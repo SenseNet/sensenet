@@ -10,7 +10,7 @@
     <p>@Model</p>
 </section>
 <section class="panel integrity-card" aria-labelledby="index-integrity-heading" data-integrity-card
-         data-api="@Url.Content("~/odata.svc/('Root')/IndexIntegrity/")">
+         data-api="@Url.Content($"~{AdminPagesExtensions.IndexIntegrityPath}/")">
     <div>
         <h2 id="index-integrity-heading">Index Integrity</h2>
         <p class="integrity-status" aria-live="polite">

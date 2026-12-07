@@ -3,12 +3,13 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
@@ -20,10 +21,11 @@ using SenseNet.ContentRepository;
 using SenseNet.ContentRepository.InMemory;
 using SenseNet.ContentRepository.Search.Indexing;
 using SenseNet.ContentRepository.Search.Indexing.Integrity;
+using SenseNet.ContentRepository.Security;
+using SenseNet.ContentRepository.Security.ApiKeys;
 using SenseNet.ContentRepository.Storage.Data;
+using SenseNet.ContentRepository.Storage.Security;
 using SenseNet.Extensions.DependencyInjection;
-using SenseNet.OData;
-using SenseNet.OData.Operations;
 using SenseNet.OData.Operations.IndexIntegrity;
 using SenseNet.Search;
 using SenseNet.Search.Indexing;
@@ -31,79 +33,82 @@ using SenseNet.Search.Indexing.Integrity;
 using Task = System.Threading.Tasks.Task;
 using IoFile = System.IO.File;
 
-namespace SenseNet.ODataTests;
+namespace SenseNet.Authentication.Local.Tests;
 
-[TestClass]
-public class IndexIntegrityControllerTests : ODataTestBase
+public partial class AdminPagesTests
 {
-    private const string Route = "/OData.svc/('Root')/IndexIntegrity/";
+    private const string Route = "/portal/admin/index-integrity/";
     private const string CsvHeader = "differenceId,kind,versionId,nodeId,field,expected,actual,repairableByVersionId," +
         "nodeModificationDateUtc,versionModificationDateUtc,sqlNodeTimestamp,sqlVersionTimestamp," +
         "indexNodeTimestamp,indexVersionTimestamp";
     private const string InvalidFieldValue = "hibás, \"érték\"\r\nmásodik sor";
 
     [TestMethod]
-    public void IndexIntegrity_IsOptIn()
-    {
-        var services = new ServiceCollection();
-        services.AddSenseNetIndexIntegrityChecker<FakeProvider>(new ConfigurationBuilder().Build());
-        using var container = services.BuildServiceProvider();
-        Assert.IsNull(container.GetService<IIndexIntegrityProvider>());
-        Assert.IsNull(container.GetService<IndexIntegrityWorker>());
-        Assert.IsNull(container.GetService<IndexIntegrityController>());
-    }
-
-    [TestMethod]
-    public Task IndexIntegrity_DefaultProviderRejectsRepair() => ODataTest2Async(services =>
+    public Task IndexIntegrity_IsOptIn() => Test(
+        builder => builder.UseAccessProvider(new UserAccessProvider()), async () =>
     {
         var root = Path.Combine(Path.GetTempPath(), "sensenet-integrity-test-" + Guid.NewGuid());
-        services.AddSingleton<IWebHostEnvironment>(new WebEnvironment { ContentRootPath = root });
-        services.AddSenseNetIndexIntegrityChecker(new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["Enabled"] = "true" }).Build());
-    }, async () =>
+        using var server = CreateIntegrityServer(root,
+            services => services.AddSenseNetIndexIntegrityChecker<FakeProvider>(new ConfigurationBuilder().Build()),
+            apiOnly: true);
+        Assert.IsNull(server.Services.GetService<IIndexIntegrityProvider>());
+        Assert.IsNull(server.Services.GetService<IndexIntegrityWorker>());
+        Assert.IsNull(server.Services.GetService<IndexIntegrityFileStore>());
+        using var client = await CreateIntegrityClientAsync(server);
+        var response = await RequestAsync(client, HttpMethods.Get, Route + "GetRuns");
+        Assert.AreEqual(404, response.StatusCode);
+    });
+
+    [TestMethod]
+    public Task IndexIntegrity_DefaultProviderRejectsRepair() => Test(
+        builder => builder.UseAccessProvider(new UserAccessProvider()), async () =>
     {
-        var provider = Providers.Instance.Services.GetRequiredService<IIndexIntegrityProvider>();
+        var root = Path.Combine(Path.GetTempPath(), "sensenet-integrity-test-" + Guid.NewGuid());
+        using var server = CreateIntegrityServer(root, services =>
+            services.AddSenseNetIndexIntegrityChecker(new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?> { ["Enabled"] = "true" }).Build()),
+            apiOnly: true);
+        using var client = await CreateIntegrityClientAsync(server);
+        var provider = server.Services.GetRequiredService<IIndexIntegrityProvider>();
         Assert.IsInstanceOfType<DefaultIndexIntegrityProvider>(provider);
         await Assert.ThrowsExceptionAsync<NotSupportedException>(() =>
             provider.RepairAsync(new(string.Empty, () => { }), [], _ => { }, CancellationToken.None));
 
-        var repair = await RequestAsync(HttpMethods.Post, Route + "Repair",
+        var repair = await RequestAsync(client, HttpMethods.Post, Route + "Repair",
             body: $$"""{"checkId":"{{Guid.NewGuid():D}}","kinds":"All"}""");
-        Assert.AreEqual(501, repair.Response.StatusCode, ResponseText(repair));
+        Assert.AreEqual(501, repair.StatusCode, repair.Text);
         Assert.AreEqual("unsupported_operation", Body(repair).GetProperty("error").GetString());
-        Assert.AreEqual(0, (await GetRunsAsync()).Length);
+        Assert.AreEqual(0, (await GetRunsAsync(client)).Length);
     });
 
     [TestMethod]
     public Task IndexIntegrity_RepairsDistinctVersionsInSqlBatches()
     {
         var root = Path.Combine(Path.GetTempPath(), "sensenet-integrity-test-" + Guid.NewGuid());
-        return ODataTest2Async(services =>
+        return Test(builder => builder.UseAccessProvider(new UserAccessProvider()), async () =>
         {
-            services.AddSingleton<IWebHostEnvironment>(new WebEnvironment { ContentRootPath = root });
-            services.AddSenseNetIndexIntegrityChecker<BatchRepairProvider>(new ConfigurationBuilder()
+            using var server = CreateIntegrityServer(root, services =>
+                services.AddSenseNetIndexIntegrityChecker<BatchRepairProvider>(new ConfigurationBuilder()
                 .AddInMemoryCollection(new Dictionary<string, string?>
                 {
                     ["Enabled"] = "true",
                     ["MinimumFreeBytes"] = "0"
-                }).Build());
-        }, async () =>
-        {
-            var services = Providers.Instance.Services;
+                }).Build()));
+            using var client = await CreateIntegrityClientAsync(server);
+            var services = server.Services;
             var files = services.GetRequiredService<IndexIntegrityFileStore>();
             var worker = services.GetRequiredService<IndexIntegrityWorker>();
             var provider = (BatchRepairProvider)services.GetRequiredService<IIndexIntegrityProvider>();
             try
             {
-                await worker.StartAsync(CancellationToken.None);
-                var start = await RequestAsync(HttpMethods.Post, Route + "StartCheck", body: "{}");
-                Assert.AreEqual(202, start.Response.StatusCode, ResponseText(start));
+                var start = await RequestAsync(client, HttpMethods.Post, Route + "StartCheck", body: "{}");
+                Assert.AreEqual(202, start.StatusCode, start.Text);
                 var checkId = Body(start).GetProperty("checkId").GetGuid();
                 await WaitForCompletion(files, checkId, checkId);
 
                 var body = $$"""{"checkId":"{{checkId:D}}","kinds":"All"}""";
-                var repair = await RequestAsync(HttpMethods.Post, Route + "Repair", body: body);
-                Assert.AreEqual(202, repair.Response.StatusCode, ResponseText(repair));
+                var repair = await RequestAsync(client, HttpMethods.Post, Route + "Repair", body: body);
+                Assert.AreEqual(202, repair.StatusCode, repair.Text);
                 var repairId = Body(repair).GetProperty("repairId").GetGuid();
                 await WaitForCompletion(files, checkId, repairId);
 
@@ -125,24 +130,27 @@ public class IndexIntegrityControllerTests : ODataTestBase
                     .Select(item => item.VersionId!.Value).ToArray());
                 Assert.AreEqual(new IndexIntegrityRepairItem(130, 129, "already_repaired"), results[129]);
                 Assert.AreEqual(new IndexIntegrityRepairItem(131, 129, "manual_review_required"), results[130]);
-                var types = await GetDifferenceTypesAsync(checkId);
+                var types = await GetDifferenceTypesAsync(client, checkId);
                 Assert.AreEqual(131L, types.Sum(type => type.GetProperty("found").GetInt64()));
                 Assert.AreEqual(127L, types.Sum(type => type.GetProperty("repaired").GetInt64()));
 
+                provider.RepairInvalidDocuments = true;
                 provider.FailRead = 4;
-                var failed = await RequestAsync(HttpMethods.Post, Route + "Repair", body: body);
-                Assert.AreEqual(202, failed.Response.StatusCode, ResponseText(failed));
+                var failed = await RequestAsync(client, HttpMethods.Post, Route + "Repair", body: body);
+                Assert.AreEqual(202, failed.StatusCode, failed.Text);
                 var failedId = Body(failed).GetProperty("repairId").GetGuid();
                 await WaitForCompletion(files, checkId, failedId, expectedStatus: "failed");
                 Assert.AreEqual(4, provider.Reads.Count);
                 Assert.AreEqual(3, provider.Writes.Count);
                 Assert.AreEqual(provider.Writes[2].Length,
                     files.Read(checkId, failedId)!.Summary!.Value.GetProperty("repairedVersions").GetInt32());
-                var repairs = (await GetRunsAsync()).Single().GetProperty("repairs").EnumerateArray();
+                var repairs = (await GetRunsAsync(client)).Single().GetProperty("repairs").EnumerateArray();
                 var repairedVersionsByRun = repairs.ToDictionary(item => item.GetProperty("repairId").GetGuid(),
                     item => item.GetProperty("repairedVersions").GetInt64());
                 Assert.AreEqual(126L, repairedVersionsByRun[repairId]);
                 Assert.AreEqual((long)provider.Writes[2].Length, repairedVersionsByRun[failedId]);
+                Assert.AreEqual(129, (await GetReportStatisticsAsync(client, checkId))
+                    .GetProperty("repairedVersions").GetInt32());
             }
             finally
             {
@@ -157,78 +165,87 @@ public class IndexIntegrityControllerTests : ODataTestBase
     public Task IndexIntegrity_ReportsRepairsAndRetiresPreviousCheck()
     {
         var root = Path.Combine(Path.GetTempPath(), "sensenet-integrity-test-" + Guid.NewGuid());
-        return ODataTest2Async(services =>
+        return Test(builder => builder.UseAccessProvider(new UserAccessProvider()), async () =>
         {
-            services.AddSingleton<IWebHostEnvironment>(new WebEnvironment { ContentRootPath = root });
-            services.AddSenseNetIndexIntegrityChecker<FakeProvider>(new ConfigurationBuilder()
+            using var server = CreateIntegrityServer(root, services =>
+                services.AddSenseNetIndexIntegrityChecker<FakeProvider>(new ConfigurationBuilder()
                 .AddInMemoryCollection(new Dictionary<string, string?>
                 {
                     ["Enabled"] = "true",
                     ["MinimumFreeBytes"] = "0"
-                }).Build());
-        }, async () =>
-        {
-            var services = Providers.Instance.Services;
+                }).Build()));
+            using var client = await CreateIntegrityClientAsync(server);
+            using var anonymousClient = CreateClient(server);
+            var services = server.Services;
             var fileStore = services.GetRequiredService<IndexIntegrityFileStore>();
             var worker = services.GetRequiredService<IndexIntegrityWorker>();
-            var previousUser = User.Current;
             try
             {
-                await worker.StartAsync(CancellationToken.None);
-                User.Current = User.Visitor;
-                var anonymous = await ODataPostAsync(Route + "StartCheck", null, "{}");
-                Assert.IsTrue(anonymous.StatusCode is 403 or 404, anonymous.Result);
-                var anonymousRuns = await ODataGetAsync(Route + "GetRuns", null);
-                Assert.IsTrue(anonymousRuns.StatusCode is 403 or 404, anonymousRuns.Result);
+                var anonymous = await RequestAsync(anonymousClient, HttpMethods.Post, Route + "StartCheck", body: "{}");
+                Assert.AreEqual(403, anonymous.StatusCode, anonymous.Text);
+                var anonymousRuns = await RequestAsync(anonymousClient, HttpMethods.Get, Route + "GetRuns");
+                Assert.AreEqual(403, anonymousRuns.StatusCode, anonymousRuns.Text);
 
-                User.Current = User.Administrator;
-                Assert.AreEqual(0, (await GetRunsAsync()).Length);
+                Assert.AreEqual(0, (await GetRunsAsync(client)).Length);
 
-                var cookie = await RequestAsync(HttpMethods.Post, Route + "StartCheck", body: "{}",
-                    setup: request =>
-                    {
-                        request.Headers.Cookie = ".sn.auth=Bearer%20token";
-                        request.Headers.Authorization = "Bearer token";
-                    });
-                Assert.AreEqual(403, cookie.Response.StatusCode);
+                var member = new User(User.Administrator.Parent) { Name = "IndexIntegrityApiMember", Enabled = true };
+                await member.SaveAsync(CancellationToken.None);
+                var memberKey = await services.GetRequiredService<IApiKeyManager>()
+                    .CreateApiKeyAsync(member.Id, DateTime.UtcNow.AddMinutes(10), CancellationToken.None);
+                var memberRuns = await RequestAsync(anonymousClient, HttpMethods.Get, Route + "GetRuns",
+                    setup: request => request.Headers.Add("apikey", memberKey.Value));
+                Assert.AreEqual(403, memberRuns.StatusCode, memberRuns.Text);
+
+                var cookieHeader = "SenseNetApiKey=" + client.DefaultRequestHeaders.GetValues("apikey").Single();
+                var cookie = await RequestAsync(anonymousClient, HttpMethods.Post, Route + "StartCheck", body: "{}",
+                    setup: request => request.Headers.Add("Cookie", cookieHeader));
+                Assert.AreEqual(403, cookie.StatusCode);
                 Assert.AreEqual("invalid_antiforgery_token", Body(cookie).GetProperty("error").GetString());
 
-                var start = await RequestAsync(HttpMethods.Post, Route + "StartCheck", body: "{}",
-                    setup: request => request.Headers["Idempotency-Key"] = "check");
-                Assert.AreEqual(202, start.Response.StatusCode, ResponseText(start));
+                using var page = await GetWithCookie(anonymousClient, Route.TrimEnd('/'), cookieHeader);
+                var (token, antiforgeryCookie) = await ReadForm(page);
+                var start = await RequestAsync(anonymousClient, HttpMethods.Post, Route + "StartCheck", body: "{}",
+                    setup: request =>
+                    {
+                        request.Headers.Add("Cookie", $"{cookieHeader}; {antiforgeryCookie}");
+                        request.Headers.Add("RequestVerificationToken", token);
+                        request.Headers.Add("Idempotency-Key", "check");
+                    });
+                Assert.AreEqual(202, start.StatusCode, start.Text);
                 var checkId = Body(start).GetProperty("checkId").GetGuid();
                 await WaitForCompletion(fileStore, checkId, checkId);
 
-                var retry = await RequestAsync(HttpMethods.Post, Route + "StartCheck", body: "{}",
-                    setup: request => request.Headers["Idempotency-Key"] = "check");
+                var retry = await RequestAsync(client, HttpMethods.Post, Route + "StartCheck", body: "{}",
+                    setup: request => request.Headers.Add("Idempotency-Key", "check"));
                 Assert.AreEqual(checkId, Body(retry).GetProperty("checkId").GetGuid());
 
                 var statusQuery = $"?checkId={checkId:D}&view=status";
-                var location = start.Response.Headers.Location.ToString();
-                Assert.AreEqual($"/odata.svc/('Root')/IndexIntegrity/GetReport{statusQuery}", location);
-                var status = await ODataGetAsync(location[..location.IndexOf('?')], statusQuery);
-                Assert.AreEqual(200, status.StatusCode, status.Result);
-                using var statusJson = JsonDocument.Parse(status.Result);
+                var location = start.Headers.Location?.OriginalString;
+                Assert.IsNotNull(location);
+                Assert.AreEqual($"{Route}GetReport{statusQuery}", location);
+                var status = await RequestAsync(client, HttpMethods.Get, location);
+                Assert.AreEqual(200, status.StatusCode, status.Text);
+                using var statusJson = JsonDocument.Parse(status.Text);
                 Assert.AreEqual("completed", statusJson.RootElement.GetProperty("status").GetString());
                 var statusSummary = statusJson.RootElement.GetProperty("summary");
                 Assert.AreEqual(3L, statusSummary.GetProperty("differences").GetInt64());
                 Assert.IsFalse(statusSummary.TryGetProperty("type", out _));
-                var initialTypes = await GetDifferenceTypesAsync(checkId);
+                var initialTypes = await GetDifferenceTypesAsync(client, checkId);
                 CollectionAssert.AreEquivalent(new[] { "DifferentVersionTimestamp", "InvalidField", "NotInIndex" },
                     initialTypes.Select(type => type.GetProperty("kind").GetString()).ToArray());
                 Assert.IsTrue(initialTypes.All(type => type.GetProperty("found").GetInt64() == 1 &&
                     type.GetProperty("repaired").GetInt64() == 0));
 
-                var download = await RequestAsync(HttpMethods.Get, Route + "GetReport", $"?checkId={checkId:D}&$format=table");
-                Assert.AreEqual(200, download.Response.StatusCode, ResponseText(download));
-                Assert.AreEqual("text/csv; charset=utf-8", download.Response.ContentType);
-                Assert.AreEqual(download.Response.Body.Length, download.GetODataRequest().ResponseSize);
-                Assert.AreEqual("attachment; filename=\"comparison.csv\"",
-                    download.Response.Headers.ContentDisposition.ToString());
+                var download = await RequestAsync(client, HttpMethods.Get, Route + "GetReport", $"?checkId={checkId:D}");
+                Assert.AreEqual(200, download.StatusCode, download.Text);
+                Assert.AreEqual("text/csv; charset=utf-8", download.ContentHeaders.ContentType?.ToString());
+                Assert.AreEqual((long)Encoding.UTF8.GetByteCount(download.Text), download.ContentHeaders.ContentLength);
+                Assert.AreEqual("attachment", download.ContentHeaders.ContentDisposition?.DispositionType);
+                Assert.AreEqual("comparison.csv", download.ContentHeaders.ContentDisposition?.FileNameStar);
                 var reportPath = fileStore.ReportPath(checkId);
                 Assert.AreEqual("comparison.csv", Path.GetFileName(reportPath));
                 Assert.IsTrue(IoFile.Exists(reportPath));
-                var csvText = ResponseText(download);
+                var csvText = download.Text;
                 StringAssert.StartsWith(csvText, CsvHeader + "\r\n");
                 StringAssert.Contains(csvText, "\"hibás, \"\"érték\"\"\r\nmásodik sor\"");
                 using var csv = new TextFieldParser(new StringReader(csvText));
@@ -254,31 +271,42 @@ public class IndexIntegrityControllerTests : ODataTestBase
                 Assert.AreEqual(3, summary.RootElement.GetProperty("schemaVersion").GetInt32());
                 Assert.IsFalse(summary.RootElement.TryGetProperty("type", out _));
 
-                var invalid = await ODataPostAsync(Route + "Repair", null,
+                var invalid = await RequestAsync(client, HttpMethods.Post, Route + "Repair", body:
                     $$"""{"checkId":"{{checkId:D}}","differenceIds":[1.4]}""");
-                Assert.AreEqual(400, invalid.StatusCode, invalid.Result);
+                Assert.AreEqual(400, invalid.StatusCode, invalid.Text);
 
-                var repairBody = $$"""{"checkId":"{{checkId:D}}","differenceIds":[1]}""";
-                var repair = await RequestAsync(HttpMethods.Post, Route + "Repair", body: repairBody);
-                Assert.AreEqual(202, repair.Response.StatusCode, ResponseText(repair));
+                var repairBody = $$"""{"checkId":"{{checkId:D}}","differenceIds":[1],"selectionFilter":"notinindex"}""";
+                var rejectedRepair = await RequestAsync(anonymousClient, HttpMethods.Post, Route + "Repair",
+                    body: repairBody, setup: request => request.Headers.Add("Cookie", cookieHeader));
+                Assert.AreEqual(403, rejectedRepair.StatusCode, rejectedRepair.Text);
+                Assert.AreEqual("invalid_antiforgery_token", Body(rejectedRepair).GetProperty("error").GetString());
+                var repair = await RequestAsync(anonymousClient, HttpMethods.Post, Route + "Repair",
+                    body: repairBody, setup: request =>
+                    {
+                        request.Headers.Add("Cookie", $"{cookieHeader}; {antiforgeryCookie}");
+                        request.Headers.Add("RequestVerificationToken", token);
+                    });
+                Assert.AreEqual(202, repair.StatusCode, repair.Text);
                 var acceptedRepair = Body(repair);
                 var repairId = acceptedRepair.GetProperty("repairId").GetGuid();
                 Assert.AreEqual("differenceIds", acceptedRepair.GetProperty("repairMode").GetString());
+                Assert.AreEqual("NotInIndex", acceptedRepair.GetProperty("selectionFilter").GetString());
                 Assert.AreEqual(1L, acceptedRepair.GetProperty("selectedDifferences").GetInt64());
                 await WaitForCompletion(fileStore, checkId, repairId);
                 var repairResultsPath = fileStore.RepairPath(fileStore.Read(checkId, repairId)!);
                 var repairResults = await IoFile.ReadAllTextAsync(repairResultsPath);
                 Assert.IsFalse(string.IsNullOrEmpty(repairResults));
-                var repairStatus = await ODataGetAsync(Route + "GetReport", $"{statusQuery}&repairId={repairId:D}");
-                using var repairJson = JsonDocument.Parse(repairStatus.Result);
+                var repairStatus = await RequestAsync(client, HttpMethods.Get, Route + "GetReport", $"{statusQuery}&repairId={repairId:D}");
+                using var repairJson = JsonDocument.Parse(repairStatus.Text);
+                Assert.AreEqual("NotInIndex", repairJson.RootElement.GetProperty("selectionFilter").GetString());
                 Assert.AreEqual(1, repairJson.RootElement.GetProperty("summary").GetProperty("repairedVersions").GetInt32());
                 CollectionAssert.AreEqual(new[] { "NotInIndex" },
                     repairJson.RootElement.GetProperty("repairKinds").EnumerateArray().Select(kind => kind.GetString()).ToArray());
 
-                var repairByKind = await ODataPostAsync(Route + "Repair", null,
+                var repairByKind = await RequestAsync(client, HttpMethods.Post, Route + "Repair", body:
                     $$"""{"checkId":"{{checkId:D}}","kinds":["NotInIndex"]}""");
-                Assert.AreEqual(202, repairByKind.StatusCode, repairByKind.Result);
-                using var byKind = JsonDocument.Parse(repairByKind.Result);
+                Assert.AreEqual(202, repairByKind.StatusCode, repairByKind.Text);
+                using var byKind = JsonDocument.Parse(repairByKind.Text);
                 var repairByKindId = byKind.RootElement.GetProperty("repairId").GetGuid();
                 Assert.AreEqual("kinds", byKind.RootElement.GetProperty("repairMode").GetString());
                 CollectionAssert.AreEqual(new[] { "NotInIndex" },
@@ -289,23 +317,23 @@ public class IndexIntegrityControllerTests : ODataTestBase
                 var secondResultsPath = fileStore.RepairPath(fileStore.Read(checkId, repairByKindId)!);
                 Assert.IsTrue(IoFile.Exists(secondResultsPath));
                 Assert.AreEqual(repairResults, await IoFile.ReadAllTextAsync(repairResultsPath));
-                var previousStatus = await ODataGetAsync(Route + "GetReport", $"{statusQuery}&repairId={repairId:D}");
-                Assert.AreEqual(200, previousStatus.StatusCode, previousStatus.Result);
-                Assert.AreEqual(repairStatus.Result, previousStatus.Result);
+                var previousStatus = await RequestAsync(client, HttpMethods.Get, Route + "GetReport", $"{statusQuery}&repairId={repairId:D}");
+                Assert.AreEqual(200, previousStatus.StatusCode, previousStatus.Text);
+                Assert.AreEqual(repairStatus.Text, previousStatus.Text);
 
                 var fake = (FakeProvider)services.GetRequiredService<IIndexIntegrityProvider>();
                 var repairCalls = fake.RepairCalls;
-                var allRepair = await RequestAsync(HttpMethods.Post, Route + "Repair",
+                var allRepair = await RequestAsync(client, HttpMethods.Post, Route + "Repair",
                     body: $$"""{"checkId":"{{checkId:D}}","kinds":"aLl"}""",
-                    setup: request => request.Headers["Idempotency-Key"] = "all");
-                Assert.AreEqual(202, allRepair.Response.StatusCode, ResponseText(allRepair));
+                    setup: request => request.Headers.Add("Idempotency-Key", "all"));
+                Assert.AreEqual(202, allRepair.StatusCode, allRepair.Text);
                 var allRepairId = Body(allRepair).GetProperty("repairId").GetGuid();
                 await WaitForCompletion(fileStore, checkId, allRepairId);
 
-                var repeatAll = await RequestAsync(HttpMethods.Post, Route + "Repair",
+                var repeatAll = await RequestAsync(client, HttpMethods.Post, Route + "Repair",
                     body: $$"""{"checkId":"{{checkId:D}}","kinds":["ALL"]}""",
-                    setup: request => request.Headers["Idempotency-Key"] = "all");
-                Assert.AreEqual(200, repeatAll.Response.StatusCode, ResponseText(repeatAll));
+                    setup: request => request.Headers.Add("Idempotency-Key", "all"));
+                Assert.AreEqual(200, repeatAll.StatusCode, repeatAll.Text);
                 var allStatus = Body(repeatAll);
                 Assert.AreEqual(allRepairId, allStatus.GetProperty("repairId").GetGuid());
                 Assert.AreEqual("all", allStatus.GetProperty("repairMode").GetString());
@@ -317,7 +345,7 @@ public class IndexIntegrityControllerTests : ODataTestBase
                 Assert.AreEqual(2L, counts.GetProperty("repaired").GetInt64());
                 Assert.AreEqual(1L, counts.GetProperty("already_repaired").GetInt64());
                 Assert.AreEqual(repairCalls + 2, fake.RepairCalls);
-                var repairedTypes = await GetDifferenceTypesAsync(checkId);
+                var repairedTypes = await GetDifferenceTypesAsync(client, checkId);
                 Assert.AreEqual(3, repairedTypes.Length);
                 Assert.IsTrue(repairedTypes.All(type => type.GetProperty("found").GetInt64() == 1 &&
                     type.GetProperty("repaired").GetInt64() == 1));
@@ -331,11 +359,11 @@ public class IndexIntegrityControllerTests : ODataTestBase
                     .Select(line => JsonSerializer.Deserialize<IndexIntegrityRepairItem>(line,
                         IndexIntegrityFileStore.Json)!).ToArray());
 
-                var incompatibleSelection = await ODataPostAsync(Route + "Repair", null,
+                var incompatibleSelection = await RequestAsync(client, HttpMethods.Post, Route + "Repair", body:
                     $$"""{"checkId":"{{checkId:D}}","differenceIds":[1],"kinds":"All"}""");
-                Assert.AreEqual(400, incompatibleSelection.StatusCode, incompatibleSelection.Result);
+                Assert.AreEqual(400, incompatibleSelection.StatusCode, incompatibleSelection.Text);
 
-                var listed = (await GetRunsAsync()).Single();
+                var listed = (await GetRunsAsync(client)).Single();
                 Assert.AreEqual(checkId, listed.GetProperty("checkId").GetGuid());
                 Assert.AreEqual(3L, listed.GetProperty("differences").GetInt64());
                 AssertListedRunState(listed, fileStore.Read(checkId, checkId)!);
@@ -351,16 +379,50 @@ public class IndexIntegrityControllerTests : ODataTestBase
                 Assert.AreEqual(1L, countByRepair[repairByKindId]);
                 Assert.AreEqual(3L, countByRepair[allRepairId]);
                 Assert.AreEqual(4L, listedRepairs.Sum(run => run.GetProperty("repairedVersions").GetInt64()));
+                Assert.AreEqual(2, (await GetReportStatisticsAsync(client, checkId))
+                    .GetProperty("repairedVersions").GetInt32());
                 var listedById = listedRepairs.Single(run => run.GetProperty("repairId").GetGuid() == repairId);
+                Assert.AreEqual("NotInIndex", listedById.GetProperty("selectionFilter").GetString());
                 CollectionAssert.AreEqual(new[] { "NotInIndex" },
                     listedById.GetProperty("repairKinds").EnumerateArray().Select(kind => kind.GetString()).ToArray());
                 foreach (var listedRepair in listedRepairs)
                     AssertListedRunState(listedRepair,
                         fileStore.Read(checkId, listedRepair.GetProperty("repairId").GetGuid())!);
 
-                var missingDifference = await RequestAsync(HttpMethods.Post, Route + "Repair",
+                var specificAll = await RequestAsync(client, HttpMethods.Post, Route + "Repair", body:
+                    $$"""{"checkId":"{{checkId:D}}","differenceIds":[1],"selectionFilter":"All"}""");
+                Assert.AreEqual(202, specificAll.StatusCode, specificAll.Text);
+                var specificAllId = Body(specificAll).GetProperty("repairId").GetGuid();
+                await WaitForCompletion(fileStore, checkId, specificAllId);
+
+                var grouped = await RequestAsync(client, HttpMethods.Post, Route + "Repair",
+                    body: $$"""{"checkId":"{{checkId:D}}","differenceIds":[1,2],"selectedKinds":["invalidfield","NotInIndex","notinindex"]}""",
+                    setup: request => request.Headers.Add("Idempotency-Key", "grouped"));
+                Assert.AreEqual(202, grouped.StatusCode, grouped.Text);
+                var groupedId = Body(grouped).GetProperty("repairId").GetGuid();
+                await WaitForCompletion(fileStore, checkId, groupedId);
+                var retryGrouped = await RequestAsync(client, HttpMethods.Post, Route + "Repair",
+                    body: $$"""{"checkId":"{{checkId:D}}","differenceIds":[2,1]}""",
+                    setup: request => request.Headers.Add("Idempotency-Key", "grouped"));
+                Assert.AreEqual(200, retryGrouped.StatusCode, retryGrouped.Text);
+                Assert.AreEqual(groupedId, Body(retryGrouped).GetProperty("repairId").GetGuid());
+                var groupedStatus = await RequestAsync(client, HttpMethods.Get, Route + "GetReport",
+                    $"{statusQuery}&repairId={groupedId:D}");
+                CollectionAssert.AreEqual(new[] { "NotInIndex", "InvalidField" },
+                    Body(groupedStatus).GetProperty("selectedKinds").EnumerateArray().Select(kind => kind.GetString()).ToArray());
+                var history = (await GetRunsAsync(client)).Single().GetProperty("repairs").EnumerateArray()
+                    .ToDictionary(run => run.GetProperty("repairId").GetGuid());
+                Assert.AreEqual("All", history[specificAllId].GetProperty("selectionFilter").GetString());
+                CollectionAssert.AreEqual(new[] { "NotInIndex", "InvalidField" },
+                    history[groupedId].GetProperty("selectedKinds").EnumerateArray().Select(kind => kind.GetString()).ToArray());
+
+                var invalidOrigin = await RequestAsync(client, HttpMethods.Post, Route + "Repair", body:
+                    $$"""{"checkId":"{{checkId:D}}","differenceIds":[1],"selectionFilter":"All","selectedKinds":["NotInIndex"]}""");
+                Assert.AreEqual(400, invalidOrigin.StatusCode, invalidOrigin.Text);
+
+                var missingDifference = await RequestAsync(client, HttpMethods.Post, Route + "Repair",
                     body: $$"""{"checkId":"{{checkId:D}}","differenceIds":[1,999]}""");
-                Assert.AreEqual(202, missingDifference.Response.StatusCode, ResponseText(missingDifference));
+                Assert.AreEqual(202, missingDifference.StatusCode, missingDifference.Text);
                 var missingDifferenceRepairId = Body(missingDifference).GetProperty("repairId").GetGuid();
                 await WaitForCompletion(fileStore, checkId, missingDifferenceRepairId, expectedStatus: "failed");
                 var failedRepair = fileStore.Read(checkId, missingDifferenceRepairId)!;
@@ -378,26 +440,26 @@ public class IndexIntegrityControllerTests : ODataTestBase
                 legacyCheck.Summary = JsonSerializer.SerializeToElement(new { schemaVersion = 2, differences = 1L });
                 fileStore.Save(legacyCheck);
 
-                var legacyDownload = await RequestAsync(HttpMethods.Get, Route + "GetReport", $"?checkId={checkId:D}");
-                Assert.AreEqual(200, legacyDownload.Response.StatusCode, ResponseText(legacyDownload));
-                Assert.AreEqual("application/x-ndjson", legacyDownload.Response.ContentType);
-                Assert.AreEqual("attachment; filename=\"comparison.jsonl\"",
-                    legacyDownload.Response.Headers.ContentDisposition.ToString());
-                Assert.AreEqual(legacyContent, ResponseText(legacyDownload));
+                var legacyDownload = await RequestAsync(client, HttpMethods.Get, Route + "GetReport", $"?checkId={checkId:D}");
+                Assert.AreEqual(200, legacyDownload.StatusCode, legacyDownload.Text);
+                Assert.AreEqual("application/x-ndjson", legacyDownload.ContentHeaders.ContentType?.ToString());
+                Assert.AreEqual("attachment", legacyDownload.ContentHeaders.ContentDisposition?.DispositionType);
+                Assert.AreEqual("comparison.jsonl", legacyDownload.ContentHeaders.ContentDisposition?.FileNameStar);
+                Assert.AreEqual(legacyContent, legacyDownload.Text);
 
                 var legacyReportPath = Path.Combine(Path.GetDirectoryName(reportPath)!, $"comparison-{checkId:D}.jsonl");
                 IoFile.Move(jsonReportPath, legacyReportPath);
-                var legacyRepair = await RequestAsync(HttpMethods.Post, Route + "Repair", body: repairBody);
-                Assert.AreEqual(202, legacyRepair.Response.StatusCode, ResponseText(legacyRepair));
+                var legacyRepair = await RequestAsync(client, HttpMethods.Post, Route + "Repair", body: repairBody);
+                Assert.AreEqual(202, legacyRepair.StatusCode, legacyRepair.Text);
                 await WaitForCompletion(fileStore, checkId, Body(legacyRepair).GetProperty("repairId").GetGuid());
-                var legacyType = (await GetDifferenceTypesAsync(checkId)).Single();
+                var legacyType = (await GetDifferenceTypesAsync(client, checkId)).Single();
                 Assert.AreEqual("NotInIndex", legacyType.GetProperty("kind").GetString());
                 Assert.AreEqual(1L, legacyType.GetProperty("found").GetInt64());
                 Assert.AreEqual(1L, legacyType.GetProperty("repaired").GetInt64());
 
                 fake.ProviderId = "replacement";
-                var incompatible = await RequestAsync(HttpMethods.Post, Route + "Repair", body: repairBody);
-                Assert.AreEqual(409, incompatible.Response.StatusCode);
+                var incompatible = await RequestAsync(client, HttpMethods.Post, Route + "Repair", body: repairBody);
+                Assert.AreEqual(409, incompatible.StatusCode);
                 Assert.AreEqual("incompatible_provider", Body(incompatible).GetProperty("error").GetString());
 
                 fake.ReportDifferences = false;
@@ -405,39 +467,38 @@ public class IndexIntegrityControllerTests : ODataTestBase
                 Guid nextId;
                 try
                 {
-                    var next = await RequestAsync(HttpMethods.Post, Route + "StartCheck", body: "{}");
+                    var next = await RequestAsync(client, HttpMethods.Post, Route + "StartCheck", body: "{}");
                     nextId = Body(next).GetProperty("checkId").GetGuid();
                     await WaitForCompletion(fileStore, nextId, nextId);
                     Assert.IsTrue(IoFile.Exists(legacyReportPath));
-                    CollectionAssert.AreEqual(new[] { nextId, checkId }, (await GetRunsAsync())
+                    CollectionAssert.AreEqual(new[] { nextId, checkId }, (await GetRunsAsync(client))
                         .Select(run => run.GetProperty("checkId").GetGuid()).ToArray());
                 }
                 finally { use.Dispose(); }
                 Assert.IsNull(fileStore.Read(checkId, checkId));
-                var remaining = (await GetRunsAsync()).Single();
+                var remaining = (await GetRunsAsync(client)).Single();
                 Assert.AreEqual(nextId, remaining.GetProperty("checkId").GetGuid());
                 Assert.AreEqual(0L, remaining.GetProperty("differences").GetInt64());
                 Assert.AreEqual(0, remaining.GetProperty("repairs").GetArrayLength());
 
-                var emptyDownload = await RequestAsync(HttpMethods.Get, Route + "GetReport", $"?checkId={nextId:D}");
-                Assert.AreEqual(200, emptyDownload.Response.StatusCode, ResponseText(emptyDownload));
-                Assert.AreEqual(CsvHeader + "\r\n", ResponseText(emptyDownload));
+                var emptyDownload = await RequestAsync(client, HttpMethods.Get, Route + "GetReport", $"?checkId={nextId:D}");
+                Assert.AreEqual(200, emptyDownload.StatusCode, emptyDownload.Text);
+                Assert.AreEqual(CsvHeader + "\r\n", emptyDownload.Text);
 
-                var emptyRepair = await RequestAsync(HttpMethods.Post, Route + "Repair",
+                var emptyRepair = await RequestAsync(client, HttpMethods.Post, Route + "Repair",
                     body: $$"""{"checkId":"{{nextId:D}}","kinds":"All"}""");
-                Assert.AreEqual(202, emptyRepair.Response.StatusCode, ResponseText(emptyRepair));
+                Assert.AreEqual(202, emptyRepair.StatusCode, emptyRepair.Text);
                 var emptyRepairId = Body(emptyRepair).GetProperty("repairId").GetGuid();
                 await WaitForCompletion(fileStore, nextId, emptyRepairId);
-                var emptyStatus = await RequestAsync(HttpMethods.Get, Route + "GetReport",
+                var emptyStatus = await RequestAsync(client, HttpMethods.Get, Route + "GetReport",
                     $"?checkId={nextId:D}&view=status&repairId={emptyRepairId:D}");
-                Assert.AreEqual(200, emptyStatus.Response.StatusCode, ResponseText(emptyStatus));
+                Assert.AreEqual(200, emptyStatus.StatusCode, emptyStatus.Text);
                 Assert.AreEqual(0, Body(emptyStatus).GetProperty("summary").GetProperty("selectedDifferences").GetInt32());
                 Assert.AreEqual(0L, Body(emptyStatus).GetProperty("selectedDifferences").GetInt64());
-                Assert.AreEqual(0, (await GetDifferenceTypesAsync(nextId)).Length);
+                Assert.AreEqual(0, (await GetDifferenceTypesAsync(client, nextId)).Length);
             }
             finally
             {
-                User.Current = previousUser;
                 await worker.StopAsync(CancellationToken.None);
                 if (Directory.Exists(root))
                     Directory.Delete(root, recursive: true);
@@ -445,18 +506,21 @@ public class IndexIntegrityControllerTests : ODataTestBase
         });
     }
 
-    private async System.Threading.Tasks.Task<JsonElement[]> GetDifferenceTypesAsync(Guid checkId)
+    private static async System.Threading.Tasks.Task<JsonElement[]> GetDifferenceTypesAsync(HttpClient client, Guid checkId) =>
+        (await GetReportStatisticsAsync(client, checkId)).GetProperty("types").EnumerateArray().ToArray();
+
+    private static async System.Threading.Tasks.Task<JsonElement> GetReportStatisticsAsync(HttpClient client, Guid checkId)
     {
-        var response = await RequestAsync(HttpMethods.Get, Route + "GetReport", $"?checkId={checkId:D}&view=types");
-        Assert.AreEqual(200, response.Response.StatusCode, ResponseText(response));
-        return Body(response).GetProperty("types").EnumerateArray().ToArray();
+        var response = await RequestAsync(client, HttpMethods.Get, Route + "GetReport", $"?checkId={checkId:D}&view=types");
+        Assert.AreEqual(200, response.StatusCode, response.Text);
+        return Body(response);
     }
 
-    private async System.Threading.Tasks.Task<JsonElement[]> GetRunsAsync()
+    private static async System.Threading.Tasks.Task<JsonElement[]> GetRunsAsync(HttpClient client)
     {
-        var response = await RequestAsync(HttpMethods.Get, Route + "GetRuns");
-        Assert.AreEqual(200, response.Response.StatusCode, ResponseText(response));
-        Assert.AreEqual("no-store", response.Response.Headers.CacheControl.ToString());
+        var response = await RequestAsync(client, HttpMethods.Get, Route + "GetRuns");
+        Assert.AreEqual(200, response.StatusCode, response.Text);
+        Assert.AreEqual("no-store", response.Headers.CacheControl.ToString());
         return Body(response).GetProperty("checks").EnumerateArray().ToArray();
     }
 
@@ -468,25 +532,34 @@ public class IndexIntegrityControllerTests : ODataTestBase
         Assert.AreEqual(saved.DurationMs!.Value, listed.GetProperty("durationMs").GetInt64());
     }
 
-    private async System.Threading.Tasks.Task<HttpContext> RequestAsync(string method, string path,
-        string? query = null, string? body = null, Action<HttpRequest>? setup = null)
-    {
-        var context = CreateHttpContext(path, query);
-        var responseBody = context.Response.Body;
-        var response = new ResponseFeature();
-        context.Features.Set<IHttpResponseFeature>(response);
-        context.Features.Set<IHttpResponseBodyFeature>(new ResponseBodyFeature(responseBody, response));
-        context.Request.Method = method;
-        if (body != null)
+    private static TestServer CreateIntegrityServer(string root, Action<IServiceCollection> configure, bool apiOnly = false) =>
+        CreateServer(Providers.Instance.Services.GetRequiredService<IApiKeyManager>(), "/portal", services =>
         {
-            context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(body));
-            context.Request.ContentLength = context.Request.Body.Length;
-            context.Request.ContentType = "application/json";
-        }
-        setup?.Invoke(context.Request);
-        var middleware = new ODataMiddleware(null, null, null, NullLogger<ODataMiddleware>.Instance);
-        await middleware.ProcessRequestAsync(context, ODataRequest.Parse(context));
-        return context;
+            services.AddSingleton<IWebHostEnvironment>(new WebEnvironment { ContentRootPath = root });
+            services.AddSingleton(Providers.Instance.DataStore);
+            services.AddSingleton(Providers.Instance.IndexManager);
+            configure(services);
+        }, apiOnly: apiOnly);
+
+    private static async System.Threading.Tasks.Task<HttpClient> CreateIntegrityClientAsync(TestServer server)
+    {
+        var key = await server.Services.GetRequiredService<IApiKeyManager>()
+            .CreateApiKeyAsync(User.Administrator.Id, DateTime.UtcNow.AddMinutes(10), CancellationToken.None);
+        var client = CreateClient(server);
+        client.DefaultRequestHeaders.Add("apikey", key.Value);
+        return client;
+    }
+
+    private static async System.Threading.Tasks.Task<IntegrityResponse> RequestAsync(HttpClient client, string method,
+        string path, string? query = null, string? body = null, Action<HttpRequestMessage>? setup = null)
+    {
+        using var request = new HttpRequestMessage(new HttpMethod(method), path + query);
+        if (body != null)
+            request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+        setup?.Invoke(request);
+        using var response = await client.SendAsync(request);
+        return new((int)response.StatusCode, await response.Content.ReadAsStringAsync(), response.Headers,
+            response.Content.Headers);
     }
 
     private static async Task WaitForCompletion(IndexIntegrityFileStore files, Guid checkId, Guid runId,
@@ -502,29 +575,14 @@ public class IndexIntegrityControllerTests : ODataTestBase
         Assert.AreEqual(expectedStatus, run?.Status, run?.Error);
     }
 
-    private static string ResponseText(HttpContext context) =>
-        Encoding.UTF8.GetString(((MemoryStream)context.Response.Body).ToArray());
-
-    private static JsonElement Body(HttpContext context)
+    private static JsonElement Body(IntegrityResponse response)
     {
-        using var doc = JsonDocument.Parse(ResponseText(context));
+        using var doc = JsonDocument.Parse(response.Text);
         return doc.RootElement.Clone();
     }
 
-    private sealed class ResponseFeature : HttpResponseFeature
-    {
-        public bool Started { get; set; }
-        public override bool HasStarted => Started;
-    }
-
-    private sealed class ResponseBodyFeature(Stream stream, ResponseFeature response) : StreamResponseBodyFeature(stream)
-    {
-        public override Task StartAsync(CancellationToken cancellationToken = default)
-        {
-            response.Started = true;
-            return base.StartAsync(cancellationToken);
-        }
-    }
+    private sealed record IntegrityResponse(int StatusCode, string Text, HttpResponseHeaders Headers,
+        HttpContentHeaders ContentHeaders);
 
     private sealed class WebEnvironment : IWebHostEnvironment
     {
@@ -542,6 +600,7 @@ public class IndexIntegrityControllerTests : ODataTestBase
         public List<int[]> Reads { get; } = new();
         public List<IndexIntegrityUpdate[]> Writes { get; } = new();
         public int FailRead { get; set; }
+        public bool RepairInvalidDocuments { get; set; }
         public string ProviderId => "batch-fake";
         public int RepairFormatVersion => 1;
         public IndexIntegrityCapabilities GetCapabilities() => new(true, true, "batch-test-index");
@@ -585,10 +644,11 @@ public class IndexIntegrityControllerTests : ODataTestBase
                     new IndexField(IndexFieldName.VersionId, id, IndexingMode.AnalyzedNoNorms, IndexStoringMode.Yes,
                         IndexTermVector.No)
                 };
-                if (id == 4)
+                if (!RepairInvalidDocuments && id == 4)
                     document.Add(new IndexField(IndexFieldName.VersionId, "invalid", IndexingMode.NotAnalyzed,
                         IndexStoringMode.Yes, IndexTermVector.No));
-                return new IndexDocumentData(id is 3 or 5 ? null! : document, id == 3 ? "[" : null!)
+                var invalid = !RepairInvalidDocuments && id is 3 or 5;
+                return new IndexDocumentData(invalid ? null! : document, invalid && id == 3 ? "[" : null!)
                 {
                     VersionId = id,
                     NodeId = id,

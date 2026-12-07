@@ -8,6 +8,7 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../ContentRepository/SenseNet.ContentRepository.csproj" />
+    <ProjectReference Include="../IndexIntegrity/SenseNet.IndexIntegrity.csproj" />
     <ProjectReference Include="..\Services.Core\SenseNet.Services.Core.csproj" />
     <EmbeddedResource Include="Assets/*" />
   </ItemGroup>

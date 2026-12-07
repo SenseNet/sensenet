@@ -26,6 +26,8 @@ internal sealed record IntegrityRun(Guid CheckId, Guid Id, string SourceId, stri
     public JsonElement? Summary { get; set; }
     public string? RepairMode { get; init; }
     public string[]? RepairKinds { get; set; }
+    public string? SelectionFilter { get; init; }
+    public string[]? SelectedKinds { get; init; }
     public long? RequestedDifferenceCount { get; init; }
     public bool IsRepair => CheckId != Id;
     public bool Active => Status is "queued" or "running";
@@ -52,6 +54,8 @@ internal sealed class IndexIntegrityFileStore(IWebHostEnvironment environment, I
     public string ReportPath(Guid checkId) => Path.Combine(RunPath(checkId), ReportFileName);
     public string SummaryPath(Guid checkId) => Path.Combine(RunPath(checkId), "summary.json");
     public string RepairPath(IntegrityRun repair) => Path.Combine(RunPath(repair.CheckId), "repairs", $"{repair.Id:D}.jsonl");
+    public string RepairedVersionsPath(IntegrityRun repair) =>
+        Path.Combine(RunPath(repair.CheckId), "repairs", $"{repair.Id:D}.versions");
     private string RunPath(Guid id) => Path.Combine(_root, id.ToString("D"));
     private string StatePath(Guid checkId, Guid id) => checkId == id
         ? Path.Combine(RunPath(checkId), "manifest.json")
@@ -148,7 +152,7 @@ internal sealed class IndexIntegrityFileStore(IWebHostEnvironment environment, I
         }
     }
 
-    public async Task<(string Kind, long Found, long Repaired)[]> GetDifferenceTypesAsync(IntegrityRun check,
+    public async Task<((string Kind, long Found, long Repaired)[] Types, int RepairedVersions)> GetReportStatisticsAsync(IntegrityRun check,
         ReportLease report, CancellationToken cancel)
     {
         IntegrityRun[] repairs;
@@ -156,8 +160,12 @@ internal sealed class IndexIntegrityFileStore(IWebHostEnvironment environment, I
             repairs = AllStates(check.CheckId).Where(run => run.IsRepair && !run.Active).ToArray();
 
         var repairedIds = new HashSet<long>();
+        var repairedVersions = new HashSet<int>();
         foreach (var repair in repairs)
         {
+            if (repair.Status != "completed")
+                ReadRecordedRepairedVersions(repair, repairedVersions, cancel);
+
             var path = RepairPath(repair);
             if (!File.Exists(path))
                 continue;
@@ -168,7 +176,11 @@ internal sealed class IndexIntegrityFileStore(IWebHostEnvironment environment, I
                 {
                     if (JsonSerializer.Deserialize<IndexIntegrityRepairItem>(line, Json) is
                         { Status: "repaired" or "already_repaired" } result)
+                    {
                         repairedIds.Add(result.DifferenceId);
+                        if (result.Status == "repaired" && result.VersionId is int versionId && versionId > 0)
+                            repairedVersions.Add(versionId);
+                    }
                 }
                 catch (JsonException) when (repair.Status != "completed" && reader.EndOfStream)
                 {
@@ -198,9 +210,25 @@ internal sealed class IndexIntegrityFileStore(IWebHostEnvironment environment, I
             }
         }
 
-        return found.Select(pair => (Kind: pair.Key.ToString(), Found: pair.Value,
+        var types = found.Select(pair => (Kind: pair.Key.ToString(), Found: pair.Value,
                 Repaired: repaired.GetValueOrDefault(pair.Key)))
             .OrderBy(item => item.Kind, StringComparer.Ordinal).ToArray();
+        return (types, repairedVersions.Count);
+    }
+
+    private void ReadRecordedRepairedVersions(IntegrityRun repair, HashSet<int> versions, CancellationToken cancel)
+    {
+        var path = RepairedVersionsPath(repair);
+        if (!File.Exists(path))
+            return;
+
+        using var stream = File.OpenRead(path);
+        using var reader = new BinaryReader(stream);
+        for (var remaining = stream.Length / sizeof(int); remaining > 0; remaining--)
+        {
+            cancel.ThrowIfCancellationRequested();
+            versions.Add(reader.ReadInt32());
+        }
     }
 
     public void Recover()
@@ -234,6 +262,7 @@ internal sealed class IndexIntegrityFileStore(IWebHostEnvironment environment, I
             return;
         var counts = new Dictionary<string, long>(StringComparer.Ordinal);
         var repaired = new HashSet<int>();
+        ReadRecordedRepairedVersions(run, repaired, CancellationToken.None);
         foreach (var line in File.ReadLines(path))
         {
             try

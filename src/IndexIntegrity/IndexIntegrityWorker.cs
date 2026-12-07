@@ -162,6 +162,9 @@ internal sealed class IndexIntegrityWorker(IndexIntegrityFileStore files, IIndex
         {
             if (versionProvider != null)
             {
+                using var versionStream = File.Open(files.RepairedVersionsPath(run), FileMode.CreateNew,
+                    FileAccess.Write, FileShare.Read);
+                using var versionLog = new BinaryWriter(versionStream);
                 var versionResults = new Dictionary<int, string>();
                 foreach (var batch in versionIds.Chunk(IndexIntegrityRepairService.BatchSize))
                 {
@@ -171,8 +174,12 @@ internal sealed class IndexIntegrityWorker(IndexIntegrityFileStore files, IIndex
                     {
                         versionResults.Add(id, status);
                         if (status == "repaired")
+                        {
+                            versionLog.Write(id);
                             committedVersions++;
+                        }
                     }
+                    versionStream.Flush(flushToDisk: true);
                     run.Summary = SummarizeRepair(selectedCount, committedVersions, counts);
                     files.Save(run);
                 }
