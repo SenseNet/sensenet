@@ -33,6 +33,12 @@ namespace SenseNet.ContentRepository.InMemory
             return STT.Task.CompletedTask;
         }
 
+        public STT.Task StartForMaintenanceAsync(TextWriter consoleOut, CancellationToken cancellationToken)
+        {
+            Running = true;
+            return STT.Task.CompletedTask;
+        }
+
         public STT.Task ShutDownAsync(CancellationToken cancellationToken)
         {
             Running = false;

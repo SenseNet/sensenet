@@ -38,6 +38,15 @@ namespace SenseNet.ContentRepository.Search
         /// <returns>A Task that represents the asynchronous operation.</returns>
         Task StartAsync(TextWriter consoleOut, CancellationToken cancellationToken);
 
+        /// <summary>
+        /// Initializes indexing for maintenance operations such as index integrity checks and repairs.
+        /// Starts the indexing engine, commit manager, and indexing activity organizer.
+        /// </summary>
+        /// <remarks>Maintenance startup operates independently of the query engine.</remarks>
+        /// <param name="consoleOut">The writer for progress and debug messages, or <see langword="null"/>.</param>
+        /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
+        /// <returns>A task that completes when indexing is ready for maintenance.</returns>
+        Task StartForMaintenanceAsync(TextWriter consoleOut, CancellationToken cancellationToken);
 
         /// <summary>
         /// Shuts down the indexing feature: stops CommitManager, indexing activity organizer and IndexingEngine.

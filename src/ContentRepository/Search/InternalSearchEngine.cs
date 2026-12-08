@@ -48,6 +48,12 @@ namespace SenseNet.Search
                 return Task.CompletedTask;
             }
 
+            public Task StartForMaintenanceAsync(TextWriter consoleOut, CancellationToken cancellationToken)
+            {
+                // do nothing
+                return Task.CompletedTask;
+            }
+
             public Task ShutDownAsync(CancellationToken cancellationToken)
             {
                 // do nothing

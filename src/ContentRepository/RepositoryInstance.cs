@@ -223,7 +223,7 @@ namespace SenseNet.ContentRepository
             var indexManager = Providers.Instance.IndexManager;
             _shutdownActions.Push(("Shutting down IndexingEngine.", indexManager.ShutDown));
             var start = rebuildEmptyIndex != null && indexManager.GetType() == typeof(IndexManager)
-                ? ((IndexManager)indexManager).StartAsync(_settings.Console, CancellationToken.None, rebuildEmptyIndex)
+                ? ((IndexManager)indexManager).StartAsync(_settings.Console, false, CancellationToken.None, rebuildEmptyIndex)
                 : indexManager.StartAsync(_settings.Console, CancellationToken.None);
             start.GetAwaiter().GetResult();
             Providers.Instance.SearchManager.SearchEngine.SetIndexingInfo(ContentTypeManager.Instance.IndexingInfo);

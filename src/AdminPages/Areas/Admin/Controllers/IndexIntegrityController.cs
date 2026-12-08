@@ -232,7 +232,7 @@ public sealed class IndexIntegrityController(IServiceProvider services, IAntifor
                 try
                 {
                     var indexManager = services.GetRequiredService<IIndexManager>();
-                    await indexManager.StartAsync(TextWriter.Null, CancellationToken.None).ConfigureAwait(false);
+                    await indexManager.StartForMaintenanceAsync(TextWriter.Null, CancellationToken.None).ConfigureAwait(false);
                 }
                 catch (Exception error)
                 {

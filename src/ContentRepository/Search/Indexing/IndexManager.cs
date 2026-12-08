@@ -64,9 +64,11 @@ namespace SenseNet.ContentRepository.Search.Indexing
         }
 
         public STT.Task StartAsync(TextWriter consoleOut, CancellationToken cancellationToken) =>
-            StartAsync(consoleOut, cancellationToken, null);
+            StartAsync(consoleOut, false, cancellationToken, null);
+        public STT.Task StartForMaintenanceAsync(TextWriter consoleOut, CancellationToken cancellationToken) =>
+            StartAsync(consoleOut, true, cancellationToken, null);
 
-        internal async STT.Task StartAsync(TextWriter consoleOut, CancellationToken cancellationToken,
+        internal async STT.Task StartAsync(TextWriter consoleOut, bool maintenance, CancellationToken cancellationToken,
             Func<CancellationToken, STT.Task> rebuildEmptyIndex)
         {
             var searchEngine = _searchManager.SearchEngine;
@@ -77,7 +79,11 @@ namespace SenseNet.ContentRepository.Search.Indexing
                 DistributedIndexingActivityQueue.BeginBuffering();
                 searchEngine.SetIndexingInfo(ContentTypeManager.Instance.IndexingInfo);
             }
-            await indexingEngine.StartAsync(consoleOut, cancellationToken).ConfigureAwait(false);
+
+            if(maintenance)
+                await indexingEngine.StartForMaintenanceAsync(consoleOut, cancellationToken).ConfigureAwait(false);
+            else
+                await indexingEngine.StartAsync(consoleOut, cancellationToken).ConfigureAwait(false);
 
             var centralized = indexingEngine.IndexIsCentralized;
             CommitManager = centralized
