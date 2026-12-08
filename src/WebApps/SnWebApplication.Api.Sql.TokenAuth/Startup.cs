@@ -36,7 +36,7 @@ namespace SnWebApplication.Api.Sql.TokenAuth
         public void ConfigureServices(IServiceCollection services)
         {
             services.AddRazorPages();
-            services.AddSenseNetIndexIntegrityApi();
+            services.AddSenseNetAdminPages();
 
             JwtSecurityTokenHandler.DefaultMapInboundClaims = false;
 
@@ -142,6 +142,7 @@ namespace SnWebApplication.Api.Sql.TokenAuth
             // [sensenet]: custom CORS policy
             app.UseSenseNetCors();
             // [sensenet]: use Authentication and set User.Current
+            app.UseSenseNetAdminPageAuthentication();
             app.UseSenseNetAuthentication();
 
             // [sensenet]: MembershipExtender middleware
@@ -162,7 +163,7 @@ namespace SnWebApplication.Api.Sql.TokenAuth
             app.UseEndpoints(endpoints =>
             {
                 endpoints.MapRazorPages();
-                endpoints.MapSenseNetIndexIntegrityApi();
+                endpoints.MapSenseNetAdminPages();
 
                 endpoints.MapGet("/", async context =>
                 {
