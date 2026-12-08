@@ -13,6 +13,14 @@
 <div class="integrity-workspace" data-integrity-page
      data-api="@Url.Content($"~{AdminPagesExtensions.IndexIntegrityPath}/")" data-user="@RepositoryUser.Current.Id"
      data-token-header="@tokens.HeaderName" data-token="@tokens.RequestToken">
+    <aside class="integrity-warning" aria-labelledby="direct-server-warning-heading">
+        <h2 id="direct-server-warning-heading">WARNING</h2>
+        <p>
+            To check or repair an index, open this page using the server’s direct URL.
+            A load balancer can send requests to different servers, and each server has its own index and reports.
+        </p>
+    </aside>
+
     <section class="panel" aria-labelledby="run-heading">
         <div class="integrity-bar">
             <h2 id="run-heading">Runs</h2>

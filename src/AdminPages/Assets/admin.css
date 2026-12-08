@@ -137,6 +137,15 @@ h2 { margin: 0; font-size: .95rem; }
 .integrity-workspace { display: grid; gap: 1rem; }
 .integrity-workspace .panel { min-width: 0; }
 .integrity-workspace h2, .integrity-card h2 { font-size: 1.1rem; }
+.integrity-warning {
+    padding: .85rem 1rem;
+    border: 1px solid #e8bb64;
+    border-inline-start: .25rem solid #b66a09;
+    border-radius: .45rem;
+    background: #fff6df;
+    color: #5a3800;
+}
+.integrity-warning p { margin: .35rem 0 0; }
 .integrity-back { display: inline-block; margin-bottom: .7rem; color: #1754ae; }
 .integrity-status, .integrity-actions, .integrity-bar {
     display: flex;
