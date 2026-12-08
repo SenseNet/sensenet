@@ -427,6 +427,10 @@ namespace SenseNet.ODataTests
             {
                 throw new NotImplementedException();
             }
+            public Task StartForMaintenanceAsync(TextWriter consoleOut, CancellationToken cancellationToken)
+            {
+                throw new NotImplementedException();
+            }
             public Task ShutDownAsync(CancellationToken cancellationToken)
             {
                 throw new NotImplementedException();
