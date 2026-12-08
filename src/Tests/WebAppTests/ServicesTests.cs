@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading;
 using Microsoft.AspNetCore.Cors.Infrastructure;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -12,6 +13,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Newtonsoft.Json;
+using SenseNet.AdminPages;
 using SenseNet.AI.Text;
 using SenseNet.AI.Text.SemanticKernel;
 using SenseNet.AI.Vision;
@@ -791,6 +793,10 @@ namespace WebAppTests
                 platformSpecificExpectations: GetMsSqlPlatform(),
                 customizedExpectations: new Dictionary<Type, object>
                 {
+                    {typeof(IStartupFilter), new[] {
+                        typeof(AdminPagesExtensions).Assembly.GetType("SenseNet.AdminPages.AdminAssetsStartupFilter",
+                            throwOnError: true)
+                    }},
                     {typeof(IIndexCatchUpProvider), typeof(ExecutionFrameIndexCatchUpProvider)},
                     {typeof(IMessageProvider), typeof(DefaultMessageProvider)},
                     {typeof(IInstallPackageDescriptor), typeof(InstallPackageDescriptor)},
