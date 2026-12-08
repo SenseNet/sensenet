@@ -25,6 +25,7 @@ public sealed class LoginController(IApiKeyManager apiKeys, IConfiguration confi
 {
     private const string SenseNetAuthCookie = ".sn.auth";
     private const string CookiePath = "/";
+    private const int ApiKeyCookieLifetimeMinutes = 120;
 
     private class AdminPagesPasswordSaltProvider(AdminPageUserData user) : IPasswordSaltProvider
     {
@@ -82,7 +83,7 @@ public sealed class LoginController(IApiKeyManager apiKeys, IConfiguration confi
             DeleteLegacyApiKeyCookie();
 
         var cookieOptions = CreateApiKeyCookieOptions(CookiePath);
-        cookieOptions.Expires = new DateTimeOffset(DateTime.SpecifyKind(key.ExpirationDate, DateTimeKind.Utc));
+        cookieOptions.Expires = DateTimeOffset.UtcNow.AddMinutes(ApiKeyCookieLifetimeMinutes);
         Response.Cookies.Append(ApiKeyCookieMiddleware.CookieName, key.Value, cookieOptions);
         ClearSenseNetAuthCookie();
         return LocalRedirect(target);

@@ -203,8 +203,10 @@ public partial class AdminPagesTests : TestBase
 
         var browser = new CookieContainer();
         browser.SetCookies(loginUri, $"SenseNetApiKey={previousKey.Value}; Path={pathBase}/admin; Secure");
+        var earliestExpiry = DateTimeOffset.UtcNow.AddHours(2).ToUnixTimeSeconds();
         using var signedIn = await PostForm(client, loginPath,
             antiforgeryCookie + "; " + browser.GetCookieHeader(loginUri), form);
+        var latestExpiry = DateTimeOffset.UtcNow.AddHours(2).ToUnixTimeSeconds();
         Assert.AreEqual(HttpStatusCode.Redirect, signedIn.StatusCode);
         Assert.AreEqual(expectedTarget, signedIn.Headers.Location?.OriginalString);
         var signInCookies = Cookies(signedIn).Where(c => c.Name == "SenseNetApiKey").ToArray();
@@ -212,8 +214,9 @@ public partial class AdminPagesTests : TestBase
         Assert.IsTrue(keyCookie.Secure && keyCookie.HttpOnly);
         Assert.AreEqual(Microsoft.Net.Http.Headers.SameSiteMode.Strict, keyCookie.SameSite);
         Assert.IsTrue(expectedKey.Value == keyCookie.Value.ToString(), "Expected the existing key with the latest expiry.");
-        Assert.AreEqual(new DateTimeOffset(expectedKey.ExpirationDate, TimeSpan.Zero).ToUnixTimeSeconds(),
-            keyCookie.Expires!.Value.ToUnixTimeSeconds());
+        var cookieExpiry = keyCookie.Expires?.ToUnixTimeSeconds();
+        Assert.IsTrue(cookieExpiry >= earliestExpiry && cookieExpiry <= latestExpiry,
+            $"Expected the cookie to expire two hours after sign-in, got {keyCookie.Expires:O}.");
         foreach (var cookie in signInCookies)
             browser.SetCookies(loginUri, cookie.ToString());
 
