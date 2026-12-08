@@ -99,12 +99,14 @@ namespace SnWebApplication.Api.Sql.LocalAuth
                         .UseLucene29LocalSearchEngine(searchEngineLogger,
                             Path.Combine(Environment.CurrentDirectory, "App_Data", "LocalIndex"));
                 })
+                .AddSenseNetExecutionFrameIndexCatchUpProvider()
                 .AddEFCSecurityDataProvider()
                 .AddSenseNetMsSqlProviders(configureInstallation: installOptions =>
                 {
                     Configuration.Bind("sensenet:install:mssql", installOptions);
                 })
                 .AddSenseNetOData()
+                .AddSenseNetIndexIntegrityChecker(Configuration.GetSection("sensenet:indexIntegrity"))
                 .AddSenseNetWebHooks()
                 .AddSenseNetWopi()
                 .AddSenseNetSemanticKernel(options =>
