@@ -2,10 +2,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.WebUtilities;
-using SenseNet.AdminPages.Areas.Admin.Models;
-using SenseNet.ApplicationModel;
 using SenseNet.Configuration;
-using SenseNet.Services.Core.Security;
 using RepositoryUser = SenseNet.ContentRepository.User;
 
 namespace SenseNet.AdminPages.Areas.Admin.Controllers;
@@ -33,19 +30,8 @@ public sealed class DashboardController : Controller
     }
 
     [HttpGet]
-    public IActionResult Index()
-    {
-        var user = (RepositoryUser)RepositoryUser.Current;
-        return View(model: user.DisplayName ?? user.Name);
-    }
+    public IActionResult Index() => View();
 
     [HttpGet]
     public IActionResult IndexIntegrity() => View();
-
-    [HttpGet]
-    public IActionResult QueryDemo([FromQuery] string? message) => View(model: message ?? string.Empty);
-
-    [HttpGet]
-    public IActionResult Calculator([FromQuery] int? left, [FromQuery] int? right) =>
-        View(new AdminCalculatorModel(left ?? 2, right ?? 3));
 }

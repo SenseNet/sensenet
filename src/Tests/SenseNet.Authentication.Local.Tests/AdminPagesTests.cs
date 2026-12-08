@@ -141,7 +141,7 @@ public partial class AdminPagesTests : TestBase
         });
 
     [DataTestMethod]
-    [DataRow("", "/admin/query-demo?message=Hello%20%26%20World", "/admin/query-demo?message=Hello%20%26%20World", false)]
+    [DataRow("", "/admin/index-integrity?view=types", "/admin/index-integrity?view=types", false)]
     [DataRow("/portal", "/admin", "/portal/admin/index", true)]
     public Task AdminPages_ShareBrowserKeyAcrossApplication(string pathBase, string returnUrl, string expectedTarget, bool useEmail) =>
         Test(builder => builder.UseAccessProvider(new UserAccessProvider()), async () =>
@@ -224,8 +224,9 @@ public partial class AdminPagesTests : TestBase
         Assert.AreEqual(keyCookie.Name + "=" + keyCookie.Value, browserCookie);
         using var dashboard = await GetWithCookie(client, dashboardPath, browserCookie + "; " + antiforgeryCookie);
         Assert.AreEqual(HttpStatusCode.OK, dashboard.StatusCode);
-        StringAssert.Contains(WebUtility.HtmlDecode(await dashboard.Content.ReadAsStringAsync()),
-            $"href=\"{operationsPath}\"");
+        var dashboardHtml = WebUtility.HtmlDecode(await dashboard.Content.ReadAsStringAsync());
+        StringAssert.Contains(dashboardHtml, $"href=\"{operationsPath}\"");
+        Assert.IsFalse(dashboardHtml.Contains("Signed in as", StringComparison.Ordinal));
         var expectedUserId = admin.Id.ToString(CultureInfo.InvariantCulture);
         using var operations = await GetWithCookie(client, operationsPath, browser.GetCookieHeader(operationsUri));
         Assert.AreEqual(HttpStatusCode.OK, operations.StatusCode);
@@ -256,9 +257,9 @@ public partial class AdminPagesTests : TestBase
     });
 
     [DataTestMethod]
-    [DataRow("/admin/query-demo?message=Hello%20%26%20World", "<output for=\"message\" class=\"demo-output\">Hello &amp; World</output>")]
-    [DataRow("/admin/calculator?left=17&right=25", "<output for=\"left right\">42</output>")]
-    public Task AdminPages_DemosAreProtectedAndRenderQueryValues(string route, string expectedOutput) =>
+    [DataRow("/admin/query-demo")]
+    [DataRow("/admin/calculator")]
+    public Task AdminPages_RemovedDemoRoutesReturnNotFound(string route) =>
         Test(builder => builder.UseAccessProvider(new UserAccessProvider()), async () =>
         {
             var apiKeys = Providers.Instance.Services.GetRequiredService<IApiKeyManager>();
@@ -268,15 +269,10 @@ public partial class AdminPagesTests : TestBase
             var target = "/portal" + route;
 
             using var visitor = await client.GetAsync(target);
-            Assert.AreEqual(HttpStatusCode.Redirect, visitor.StatusCode);
-            Assert.IsNotNull(visitor.Headers.Location);
-            var login = new Uri(client.BaseAddress!, visitor.Headers.Location!);
-            Assert.AreEqual("/portal/admin/login", login.AbsolutePath);
-            Assert.AreEqual(target, QueryHelpers.ParseQuery(login.Query)["returnUrl"].ToString());
+            Assert.AreEqual(HttpStatusCode.NotFound, visitor.StatusCode);
 
             using var admin = await GetWithApiKey(client, target, key.Value);
-            Assert.AreEqual(HttpStatusCode.OK, admin.StatusCode);
-            StringAssert.Contains(await admin.Content.ReadAsStringAsync(), expectedOutput);
+            Assert.AreEqual(HttpStatusCode.NotFound, admin.StatusCode);
         });
 
     private static TestServer CreateServer(IApiKeyManager apiKeys, string pathBase,

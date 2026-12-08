@@ -1,14 +1,9 @@
 @using SenseNet.AdminPages
-@model string
 @{
     ViewData["Title"] = "Dashboard";
 }
 
 <h1>Dashboard</h1>
-<section class="panel" aria-labelledby="account-heading">
-    <h2 id="account-heading">Signed in as</h2>
-    <p>@Model</p>
-</section>
 <section class="panel integrity-card" aria-labelledby="index-integrity-heading" data-integrity-card
          data-api="@Url.Content($"~{AdminPagesExtensions.IndexIntegrityPath}/")">
     <div>
