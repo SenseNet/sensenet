@@ -7,6 +7,7 @@ const statuses = {
 };
 const errors = {
     index_busy: "Another index integrity operation is active. Refresh to see its status.",
+    index_start_failed: "The indexing engine could not be started.",
     unsupported_operation: "The current index provider does not support this operation.",
     incompatible_provider: "The current index provider cannot repair this report.",
     invalid_antiforgery_token: "Reload the page to renew your sign-in token.",

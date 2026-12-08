@@ -82,6 +82,39 @@ public partial class AdminPagesTests
     });
 
     [TestMethod]
+    public Task IndexIntegrity_StartCheckStartsStoppedIndex() => Test(
+        builder => builder.UseAccessProvider(new UserAccessProvider()).StartIndexingEngine(false), async () =>
+    {
+        var indexManager = Providers.Instance.IndexManager;
+        Assert.IsFalse(indexManager.Running);
+
+        var root = Directory.CreateTempSubdirectory("sensenet-integrity-test-");
+        try
+        {
+            using var server = CreateIntegrityServer(root.FullName, services =>
+                services.AddSenseNetIndexIntegrityChecker<FakeProvider>(new ConfigurationBuilder()
+                    .AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        ["Enabled"] = "true",
+                        ["MinimumFreeBytes"] = "0"
+                    }).Build()), apiOnly: true);
+            using var client = await CreateIntegrityClientAsync(server);
+
+            var start = await RequestAsync(client, HttpMethods.Post, Route + "StartCheck", body: "{}");
+            Assert.AreEqual(202, start.StatusCode, start.Text);
+            Assert.IsTrue(indexManager.Running);
+            var checkId = Body(start).GetProperty("checkId").GetGuid();
+            await WaitForCompletion(server.Services.GetRequiredService<IndexIntegrityFileStore>(), checkId, checkId);
+        }
+        finally
+        {
+            if (indexManager.Running)
+                indexManager.ShutDown();
+            root.Delete(recursive: true);
+        }
+    });
+
+    [TestMethod]
     public Task IndexIntegrity_RepairsDistinctVersionsInSqlBatches()
     {
         var root = Path.Combine(Path.GetTempPath(), "sensenet-integrity-test-" + Guid.NewGuid());
@@ -603,7 +636,8 @@ public partial class AdminPagesTests
         public bool RepairInvalidDocuments { get; set; }
         public string ProviderId => "batch-fake";
         public int RepairFormatVersion => 1;
-        public IndexIntegrityCapabilities GetCapabilities() => new(true, true, "batch-test-index");
+        public IndexIntegrityCapabilities GetCapabilities() =>
+            new(true, true, "batch-test-index") { IsIndexRunning = Providers.Instance.IndexManager.Running };
 
         public System.Threading.Tasks.Task<IndexIntegrityCheckResult> CheckAsync(IndexIntegrityWork work,
             Action<Difference> report, CancellationToken cancellationToken)
@@ -668,7 +702,8 @@ public partial class AdminPagesTests
         public bool ReportDifferences { get; set; } = true;
         public int RepairCalls { get; private set; }
         public int RepairFormatVersion => 1;
-        public IndexIntegrityCapabilities GetCapabilities() => new(true, true, "test-index");
+        public IndexIntegrityCapabilities GetCapabilities() =>
+            new(true, true, "test-index") { IsIndexRunning = Providers.Instance.IndexManager.Running };
 
         public System.Threading.Tasks.Task<IndexIntegrityCheckResult> CheckAsync(IndexIntegrityWork work,
             Action<Difference> report, CancellationToken cancellationToken)

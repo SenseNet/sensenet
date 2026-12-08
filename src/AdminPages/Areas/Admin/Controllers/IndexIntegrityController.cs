@@ -5,9 +5,11 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using SenseNet.ApplicationModel;
 using SenseNet.Configuration;
+using SenseNet.ContentRepository.Search;
 using SenseNet.ContentRepository.Search.Indexing.Integrity;
 using SenseNet.OData.Operations.IndexIntegrity;
 using SenseNet.Search.Indexing.Integrity;
@@ -22,6 +24,7 @@ public sealed class IndexIntegrityController(IServiceProvider services, IAntifor
     IOptions<AntiforgeryOptions> antiforgeryOptions) : Controller
 {
     private const string ReportRoute = "SenseNetAdminIndexIntegrityReport";
+    private static readonly SemaphoreSlim IndexStartupLock = new(1, 1);
     private readonly IndexIntegrityFileStore? _files = services.GetService<IndexIntegrityFileStore>();
 
     public override void OnActionExecuting(ActionExecutingContext context)
@@ -213,13 +216,40 @@ public sealed class IndexIntegrityController(IServiceProvider services, IAntifor
         }
 
         var provider = services.GetRequiredService<IIndexIntegrityProvider>();
-        var capability = provider.GetCapabilities();
-        if (checkId.HasValue ? !capability.CanRepair : !capability.CanCheck)
-            return Reject(StatusCodes.Status501NotImplemented, "unsupported_operation");
-
         var key = HttpContext.Request.Headers["Idempotency-Key"].FirstOrDefault();
-        if (key is { Length: > 200 } || key != null && string.IsNullOrWhiteSpace(key))
-            return Reject(StatusCodes.Status400BadRequest, "invalid_idempotency_key");
+        IndexIntegrityCapabilities capability;
+        await IndexStartupLock.WaitAsync(HttpContext.RequestAborted).ConfigureAwait(false);
+        try
+        {
+            capability = provider.GetCapabilities();
+            if (checkId.HasValue ? !capability.CanRepair : !capability.CanCheck)
+                return Reject(StatusCodes.Status501NotImplemented, "unsupported_operation");
+            if (key is { Length: > 200 } || key != null && string.IsNullOrWhiteSpace(key))
+                return Reject(StatusCodes.Status400BadRequest, "invalid_idempotency_key");
+
+            if (!capability.IsIndexRunning)
+            {
+                try
+                {
+                    var indexManager = services.GetRequiredService<IIndexManager>();
+                    await indexManager.StartAsync(TextWriter.Null, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception error)
+                {
+                    services.GetRequiredService<ILogger<IndexIntegrityController>>()
+                        .LogError(error, "Unable to start indexing for Index Integrity.");
+                    return Reject(StatusCodes.Status503ServiceUnavailable, "index_start_failed");
+                }
+
+                capability = provider.GetCapabilities();
+                if (!capability.IsIndexRunning)
+                    return Reject(StatusCodes.Status503ServiceUnavailable, "index_start_failed");
+            }
+        }
+        finally
+        {
+            IndexStartupLock.Release();
+        }
 
         var id = Guid.NewGuid();
         var fingerprint = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
