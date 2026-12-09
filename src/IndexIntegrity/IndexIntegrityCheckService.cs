@@ -21,6 +21,7 @@ internal sealed class IndexIntegrityCheckService(IIndexManager indexManager, Tim
         IIndexIntegrityEngine engine, IndexIntegrityWork work, Action<Difference> report, CancellationToken cancel)
     {
         var databasePath = Path.Combine(work.ScratchDirectory, "database.bin");
+        var databasePaths = Path.Combine(work.ScratchDirectory, "database-paths.bin");
         var indexPath = Path.Combine(work.ScratchDirectory, "index.jsonl");
         var issuesPath = Path.Combine(work.ScratchDirectory, "issues.jsonl");
         var started = clock.GetUtcNow();
@@ -29,12 +30,13 @@ internal sealed class IndexIntegrityCheckService(IIndexManager indexManager, Tim
         var excluded = indexManager.GetNotIndexedNodeTypes().ToHashSet();
         int databaseActivity;
         using (var writer = new BinaryWriter(IoFile.Create(databasePath)))
+        using (var paths = new BinaryWriter(IoFile.Create(databasePaths)))
         {
             var count = 0;
             databaseActivity = await dataSource.ExportIntegrityVersionsAsync(excluded,
                 () => captured = clock.GetUtcNow(), version =>
                 {
-                    WriteDatabaseVersion(writer, version);
+                    WriteDatabaseVersion(writer, paths, version);
                     if (++count % 4096 == 0) work.CheckCapacity();
                 }, cancel).ConfigureAwait(false);
         }
@@ -89,13 +91,14 @@ internal sealed class IndexIntegrityCheckService(IIndexManager indexManager, Tim
         var distinct = new BitArray(maxDoc);
         long differentDocuments = 0;
         using var lookup = new BinaryReader(IoFile.OpenRead(databasePath));
+        using var pathLookup = new BinaryReader(IoFile.OpenRead(databasePaths));
         var reporter = new DifferenceReporter(difference =>
         {
             cancel.ThrowIfCancellationRequested();
             if (difference.DocId is not int docId || Mark(distinct, docId))
                 differentDocuments++;
             if (difference.Database == null && difference.VersionId is int versionId)
-                difference = difference with { Database = FindDatabaseVersion(lookup, versionId) };
+                difference = difference with { Database = FindDatabaseVersion(lookup, pathLookup, versionId) };
             report(difference);
         });
         foreach (var line in IoFile.ReadLines(issuesPath))
@@ -103,7 +106,7 @@ internal sealed class IndexIntegrityCheckService(IIndexManager indexManager, Tim
             var issue = JsonSerializer.Deserialize<ExportedIssue>(line, SnapshotJson)!;
             reporter.Report(issue.Difference with { Index = issue.Index });
         }
-        var counts = IndexIntegrityComparer.Compare(ReadDatabase(databasePath).Where(row => row.IndexingEnabled),
+        var counts = IndexIntegrityComparer.Compare(ReadDatabase(databasePath, databasePaths).Where(row => row.IndexingEnabled),
             IoFile.ReadLines(indexPath).Select(line => JsonSerializer.Deserialize<SavedIndexVersion>(line, SnapshotJson)),
             reporter, id => Mark(draftPaths, id), cancel);
         return new(counts, differentDocuments, databaseActivity, commitVersion, indexActivity, gaps,
@@ -120,10 +123,10 @@ internal sealed class IndexIntegrityCheckService(IIndexManager indexManager, Tim
         return true;
     }
 
-    // Fixed-size records allow the structural issues to be enriched by VersionId without loading the SQL export.
-    private const int DatabaseRecordSize = 49;
+    // Keep paths separately so structural issues can still look up fixed-size records by VersionId.
+    private const int DatabaseRecordSize = 57;
 
-    private static void WriteDatabaseVersion(BinaryWriter writer, DatabaseVersion version)
+    private static void WriteDatabaseVersion(BinaryWriter writer, BinaryWriter paths, DatabaseVersion version)
     {
         writer.Write(version.VersionId);
         writer.Write(version.VersionTimestamp);
@@ -134,33 +137,45 @@ internal sealed class IndexIntegrityCheckService(IIndexManager indexManager, Tim
         writer.Write(version.NodeModificationDateUtc?.Ticks ?? -1);
         writer.Write(version.VersionModificationDateUtc?.Ticks ?? -1);
         writer.Write(version.IndexingEnabled);
+        writer.Write(version.Path is null ? -1L : paths.BaseStream.Position);
+        if (version.Path is { } path)
+            paths.Write(path);
     }
 
-    private static DatabaseVersion ReadDatabaseVersion(BinaryReader reader) =>
-        new(reader.ReadInt32(), reader.ReadInt64(), reader.ReadInt32(), reader.ReadInt64(),
+    private static DatabaseVersion ReadDatabaseVersion(BinaryReader reader, BinaryReader paths, int versionId)
+    {
+        var row = new DatabaseVersion(versionId, reader.ReadInt64(), reader.ReadInt32(), reader.ReadInt64(),
             NullId(reader.ReadInt32()), NullId(reader.ReadInt32()), Date(reader.ReadInt64()),
             Date(reader.ReadInt64()), reader.ReadBoolean());
+        var pathOffset = reader.ReadInt64();
+        if (pathOffset < 0)
+            return row;
+        if (paths.BaseStream.Position != pathOffset)
+            paths.BaseStream.Position = pathOffset;
+        return row with { Path = paths.ReadString() };
+    }
 
     private static int? NullId(int id) => id == 0 ? null : id;
     private static DateTime? Date(long ticks) => ticks < 0 ? null : new DateTime(ticks, DateTimeKind.Utc);
 
-    private static IEnumerable<DatabaseVersion> ReadDatabase(string path)
+    private static IEnumerable<DatabaseVersion> ReadDatabase(string path, string pathsFile)
     {
         using var reader = new BinaryReader(IoFile.OpenRead(path));
+        using var paths = new BinaryReader(IoFile.OpenRead(pathsFile));
         while (reader.BaseStream.Position < reader.BaseStream.Length)
-            yield return ReadDatabaseVersion(reader);
+            yield return ReadDatabaseVersion(reader, paths, reader.ReadInt32());
     }
 
-    private static DatabaseVersion? FindDatabaseVersion(BinaryReader reader, int versionId)
+    private static DatabaseVersion? FindDatabaseVersion(BinaryReader reader, BinaryReader paths, int versionId)
     {
         long low = 0, high = reader.BaseStream.Length / DatabaseRecordSize - 1;
         while (low <= high)
         {
             var middle = low + (high - low) / 2;
             reader.BaseStream.Position = middle * DatabaseRecordSize;
-            var row = ReadDatabaseVersion(reader);
-            if (row.VersionId == versionId) return row;
-            if (row.VersionId < versionId) low = middle + 1;
+            var candidate = reader.ReadInt32();
+            if (candidate == versionId) return ReadDatabaseVersion(reader, paths, candidate);
+            if (candidate < versionId) low = middle + 1;
             else high = middle - 1;
         }
         return null;

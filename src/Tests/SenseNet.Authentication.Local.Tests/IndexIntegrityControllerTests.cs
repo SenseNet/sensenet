@@ -40,8 +40,78 @@ public partial class AdminPagesTests
     private const string Route = "/portal/admin/index-integrity/";
     private const string CsvHeader = "differenceId,kind,versionId,nodeId,field,expected,actual,repairableByVersionId," +
         "nodeModificationDateUtc,versionModificationDateUtc,sqlNodeTimestamp,sqlVersionTimestamp," +
-        "indexNodeTimestamp,indexVersionTimestamp";
+        "indexNodeTimestamp,indexVersionTimestamp,path";
+    private const string FirstDifferencePath = "/Root/A, \"árvíz\"";
     private const string InvalidFieldValue = "hibás, \"érték\"\r\nmásodik sor";
+
+    [TestMethod]
+    public async Task IndexIntegrity_MergesReportChunksInPathOrder()
+    {
+        const int differenceCount = 4100;
+        var scratch = Directory.CreateTempSubdirectory("sensenet-integrity-sort-");
+        try
+        {
+            var report = Path.Combine(scratch.FullName, "comparison.csv");
+            using (var writer = new IndexIntegrityReportWriter(report, () => { }))
+            {
+                for (var versionId = 1; versionId <= differenceCount; versionId++)
+                {
+                    var path = versionId switch
+                    {
+                        1 => "/Root/Same, \"árvíz\"",
+                        differenceCount => "/root/same, \"árvíz\"",
+                        2 => null,
+                        _ => $"/Root/item-{differenceCount - versionId:D4}"
+                    };
+                    writer.Write(new(DifferenceKind.NotInIndex, versionId) { Path = path });
+                }
+                writer.CompleteReport(CancellationToken.None);
+            }
+            StringAssert.Contains(IoFile.ReadAllText(report), "\"/Root/Same, \"\"árvíz\"\"\"");
+
+            var check = new IntegrityRun(Guid.Empty, Guid.Empty, "test-source", "test-provider", 1, 0,
+                null, "", DateTimeOffset.UtcNow)
+            {
+                Summary = JsonSerializer.SerializeToElement(new { schemaVersion = 4, differences = differenceCount })
+            };
+            using var stream = IoFile.OpenRead(report);
+            var actual = new List<int?>();
+            await foreach (var difference in IndexIntegrityReportWriter.ReadSelectionAsync(stream, check,
+                               new([1, 4098, 4099, 4100], null), CancellationToken.None))
+                actual.Add(difference.RepairVersionId);
+
+            CollectionAssert.AreEqual(new int?[] { 4099, 1, 4100, 2 }, actual.ToArray());
+            CollectionAssert.AreEqual(new[] { report }, Directory.GetFiles(scratch.FullName));
+        }
+        finally { scratch.Delete(recursive: true); }
+    }
+
+    [TestMethod]
+    public async Task IndexIntegrity_ReadsRepairSelectionFromCsvWithoutPath()
+    {
+        var scratch = Directory.CreateTempSubdirectory("sensenet-integrity-v3-");
+        try
+        {
+            var report = Path.Combine(scratch.FullName, "comparison.csv");
+            var header = CsvHeader[..CsvHeader.LastIndexOf(',')];
+            var row = string.Join(',', new[] { "1", "NotInIndex", "42", "", "", "", "", "true",
+                "", "", "", "", "", "" });
+            await IoFile.WriteAllLinesAsync(report, [header, row]);
+            var check = new IntegrityRun(Guid.Empty, Guid.Empty, "test-source", "test-provider", 1, 0,
+                null, "", DateTimeOffset.UtcNow)
+            {
+                Summary = JsonSerializer.SerializeToElement(new { schemaVersion = 3, differences = 1 })
+            };
+            using var stream = IoFile.OpenRead(report);
+            var selected = new List<int?>();
+            await foreach (var difference in IndexIntegrityReportWriter.ReadSelectionAsync(stream, check,
+                               new([1], null), CancellationToken.None))
+                selected.Add(difference.RepairVersionId);
+
+            CollectionAssert.AreEqual(new int?[] { 42 }, selected.ToArray());
+        }
+        finally { scratch.Delete(recursive: true); }
+    }
 
     [TestMethod]
     public Task IndexIntegrity_IsOptIn() => Test(
@@ -105,6 +175,13 @@ public partial class AdminPagesTests
             Assert.IsTrue(indexManager.Running);
             var checkId = Body(start).GetProperty("checkId").GetGuid();
             await WaitForCompletion(server.Services.GetRequiredService<IndexIntegrityFileStore>(), checkId, checkId);
+
+            var report = await RequestAsync(client, HttpMethods.Get, Route + "GetReport", $"?checkId={checkId:D}");
+            Assert.AreEqual(200, report.StatusCode, report.Text);
+            using var csv = new TextFieldParser(new StringReader(report.Text));
+            csv.SetDelimiters(",");
+            CollectionAssert.AreEqual(CsvHeader.Split(','), csv.ReadFields());
+            Assert.AreEqual(FirstDifferencePath, csv.ReadFields()![^1]);
         }
         finally
         {
@@ -285,23 +362,27 @@ public partial class AdminPagesTests
                 csv.SetDelimiters(",");
                 CollectionAssert.AreEqual(CsvHeader.Split(','), csv.ReadFields());
                 var difference = csv.ReadFields()!;
-                Assert.AreEqual(14, difference.Length);
+                Assert.AreEqual(15, difference.Length);
                 Assert.AreEqual("1", difference[0]);
                 Assert.AreEqual("NotInIndex", difference[1]);
                 Assert.AreEqual("true", difference[7]);
                 StringAssert.EndsWith(difference[8], "Z");
                 Assert.AreEqual("9007199254740993", difference[10]);
                 Assert.AreEqual("", difference[12]);
+                Assert.AreEqual(FirstDifferencePath, difference[14]);
                 var secondDifference = csv.ReadFields()!;
-                Assert.AreEqual(14, secondDifference.Length);
+                Assert.AreEqual(15, secondDifference.Length);
                 Assert.AreEqual("2", secondDifference[0]);
                 Assert.AreEqual("IsLastDraft", secondDifference[4]);
                 Assert.AreEqual(InvalidFieldValue, secondDifference[6]);
-                Assert.AreEqual("3", csv.ReadFields()![0]);
+                Assert.AreEqual("/Root/b", secondDifference[14]);
+                var thirdDifference = csv.ReadFields()!;
+                Assert.AreEqual("3", thirdDifference[0]);
+                Assert.AreEqual("", thirdDifference[14]);
                 Assert.IsNull(csv.ReadFields());
                 using var summary = JsonDocument.Parse(await IoFile.ReadAllTextAsync(fileStore.SummaryPath(checkId)));
                 Assert.AreEqual(3L, summary.RootElement.GetProperty("differences").GetInt64());
-                Assert.AreEqual(3, summary.RootElement.GetProperty("schemaVersion").GetInt32());
+                Assert.AreEqual(4, summary.RootElement.GetProperty("schemaVersion").GetInt32());
                 Assert.IsFalse(summary.RootElement.TryGetProperty("type", out _));
 
                 var invalid = await RequestAsync(client, HttpMethods.Post, Route + "Repair", body:
@@ -711,14 +792,15 @@ public partial class AdminPagesTests
             var utc = DateTimeOffset.UtcNow;
             if (ReportDifferences)
             {
+                report(new(DifferenceKind.DifferentVersionTimestamp, 43, NodeId: 22, Field: "VersionTimestamp",
+                    Expected: 17L, Actual: 16L));
+                report(new(DifferenceKind.InvalidField, 43, NodeId: 22, Field: "IsLastDraft", Actual: InvalidFieldValue)
+                    { Index = new SavedIndexVersion(43, 0, default) { Path = "/Root/b" } });
                 report(new(DifferenceKind.NotInIndex, 42, NodeId: 21)
                 {
                     Database = new DatabaseVersion(42, 17, 21, 9_007_199_254_740_993, 42, 42, utc.UtcDateTime,
-                        utc.UtcDateTime)
+                        utc.UtcDateTime) { Path = FirstDifferencePath }
                 });
-                report(new(DifferenceKind.InvalidField, 43, NodeId: 22, Field: "IsLastDraft", Actual: InvalidFieldValue));
-                report(new(DifferenceKind.DifferentVersionTimestamp, 43, NodeId: 22, Field: "VersionTimestamp",
-                    Expected: 17L, Actual: 16L));
             }
             var phase = new IndexIntegrityPhase(utc, utc, 0, utc);
             return Task.FromResult(new IndexIntegrityCheckResult(new(1, 0, 0), 1, 2, 3, 2, [],

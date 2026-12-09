@@ -9,10 +9,18 @@ public readonly record struct DatabaseVersion(int VersionId, long VersionTimesta
     long NodeTimestamp, int? LastMajorVersionId, int? LastMinorVersionId,
     [property: JsonIgnore] DateTime? NodeModificationDateUtc = null,
     [property: JsonIgnore] DateTime? VersionModificationDateUtc = null,
-    [property: JsonIgnore] bool IndexingEnabled = true);
+    [property: JsonIgnore] bool IndexingEnabled = true)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Path { get; init; }
+}
 
 public readonly record struct IndexVersion(int VersionId, int DocId);
-public readonly record struct SavedIndexVersion(int VersionId, int DocId, IndexMetadata Metadata);
+public readonly record struct SavedIndexVersion(int VersionId, int DocId, IndexMetadata Metadata)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Path { get; init; }
+}
 public sealed record CheckCounts(long DatabaseVersions, long IndexDocuments, long MatchedDocuments);
 
 public enum DifferenceKind
@@ -25,8 +33,12 @@ public enum DifferenceKind
 public sealed record Difference(DifferenceKind Kind, int? VersionId = null, int? DocId = null,
     int? NodeId = null, string? Field = null, object? Expected = null, object? Actual = null)
 {
+    private readonly string? _path;
+
     [JsonIgnore] public DatabaseVersion? Database { get; init; }
     [JsonIgnore] public SavedIndexVersion? Index { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Path { get => Database?.Path ?? _path ?? Index?.Path; init => _path = value; }
 }
 
 public sealed class DifferenceReporter(Action<Difference> write)

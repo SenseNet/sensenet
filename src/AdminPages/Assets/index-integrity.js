@@ -211,31 +211,25 @@ async function readReport(response, removed) {
         const id = Number(row.differenceId);
         if (!Number.isSafeInteger(id) || id < 1) throw new Error("The comparison report has an invalid difference ID.");
         if (removed.has(id)) continue;
+        const versionId = Number(row.versionId);
         rows.push({
             id,
+            path: row.path ?? "",
             kind: row.kind,
-            versionId: row.versionId,
+            versionId: Number.isSafeInteger(versionId) && versionId > 0 ? versionId : null,
             field: row.field,
             expected: row.expected,
             actual: row.actual,
             repairable: row.repairableByVersionId === true || row.repairableByVersionId === "true"
         });
     }
-    return rows;
-}
-
-function sortByVersionId(rows) {
-    for (const row of rows) {
-        const versionId = Number(row.versionId);
-        row.versionId = Number.isSafeInteger(versionId) && versionId > 0 ? versionId : null;
+    // Reports with paths are already sorted by the server.
+    if (!columns?.includes("path")) {
+        const missingVersionId = Number.MAX_SAFE_INTEGER;
+        rows.sort((left, right) =>
+            (left.versionId ?? missingVersionId) - (right.versionId ?? missingVersionId) || left.id - right.id);
     }
-
-    const missingVersionId = Number.MAX_VALUE;
-    rows.sort((left, right) => {
-        const leftVersionId = left.versionId ?? missingVersionId;
-        const rightVersionId = right.versionId ?? missingVersionId;
-        return leftVersionId - rightVersionId || left.id - right.id;
-    });
+    return rows;
 }
 
 function displayValue(value) {
@@ -253,6 +247,7 @@ function openWorkspace(root) {
     const storageScope = api.replace(/\/admin\/index-integrity\/$/, "/odata.svc/('Root')/IndexIntegrity/");
     const storagePrefix = `sensenet:index-integrity:v1:${storageScope}:${user}:`;
     const reportKey = storagePrefix + "report";
+    const reportCacheVersion = 2;
     const repairPrefix = storagePrefix + "repair:";
     const memory = new Map();
     const control = name => root.querySelector(`[data-${name}]`);
@@ -449,7 +444,8 @@ function openWorkspace(root) {
     }
 
     function renderRows() {
-        const visible = filter.value ? rows.filter(row => row.kind === filter.value) : rows;
+        const query = filter.value.trim().toLowerCase();
+        const visible = query ? rows.filter(row => row.path.toLowerCase().includes(query)) : rows;
         const totalPages = Math.max(1, Math.ceil(visible.length / pageSize));
         page = Math.min(page, totalPages - 1);
         const fragment = document.createDocumentFragment();
@@ -466,14 +462,16 @@ function openWorkspace(root) {
                 updateControls();
             });
             tr.insertCell().append(checkbox);
-            for (const value of [row.kind, row.versionId, row.field, row.expected, row.actual]) {
+            for (const value of [row.path, row.kind, row.versionId, row.field, row.expected, row.actual]) {
                 tr.insertCell().textContent = displayValue(value);
             }
             fragment.append(tr);
         }
         control("rows").replaceChildren(fragment);
-        control("count").textContent = rows.length.toLocaleString();
-        control("empty").textContent = rows.length ? "No differences match this type." : "No differences remain.";
+        control("count").textContent = query
+            ? `${visible.length.toLocaleString()} / ${rows.length.toLocaleString()}`
+            : rows.length.toLocaleString();
+        control("empty").textContent = rows.length ? "No differences match this path." : "No differences remain.";
         control("empty").hidden = visible.length > 0;
         control("table").hidden = !visible.length;
         control("selection-tools").hidden = !rows.length;
@@ -514,22 +512,17 @@ function openWorkspace(root) {
                 rows = rows.filter(row => !removed.has(row.id));
             } else {
                 const cached = read(reportKey);
-                if (cached?.checkId === checkId) {
+                if (cached?.checkId === checkId && cached.version === reportCacheVersion) {
                     rows = cached.rows.filter(row => !removed.has(row.id));
                 } else {
                     const report = await get("GetReport", { checkId });
                     if (report.status !== 200) throw new Error("The comparison report is not ready.");
                     rows = await readReport(report, removed);
                 }
-                sortByVersionId(rows);
             }
             for (const id of removed) selected.delete(id);
         }
-        save(reportKey, { checkId, rows });
-        const type = filter.value;
-        const kinds = [...new Set(rows.map(row => row.kind))].sort();
-        filter.replaceChildren(new Option("All types", ""), ...kinds.map(kind => new Option(kind, kind)));
-        filter.value = kinds.includes(type) ? type : "";
+        save(reportKey, { checkId, rows, version: reportCacheVersion });
         control("report").hidden = false;
         renderRows();
         const statistics = await statisticsRequest;
@@ -666,18 +659,14 @@ function openWorkspace(root) {
         });
     }
 
-    repairButton.addEventListener("click", () => {
-        const type = filter.value;
-        const selectionFilter = type && !rows.some(row => row.kind !== type && selected.has(row.id)) ? type : "All";
-        startRepair({ ids: [...selected], filter: selectionFilter });
-    });
+    repairButton.addEventListener("click", () => startRepair({ ids: [...selected] }));
     typeRepairButton.addEventListener("click", () => {
         const ids = rows.filter(row => row.repairable && selectedKinds.has(row.kind)).map(row => row.id);
         startRepair({ ids, kinds: [...selectedKinds] });
     });
     typeRepairAllButton.addEventListener("click", () => startRepair({ all: true }));
     refreshButton.addEventListener("click", () => perform(refresh, true));
-    filter.addEventListener("change", () => {
+    filter.addEventListener("input", () => {
         page = 0;
         renderRows();
     });

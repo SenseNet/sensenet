@@ -35,7 +35,7 @@ Send `{"checkId":"{checkId}","kinds":"All"}` to select every difference in the r
 
 `GetRuns` and the repair status include `repairMode` (`differenceIds`, `kinds`, or `all`) and `repairKinds` when specific kinds are known. Repairs created before selection metadata was recorded have no mode or kinds.
 
-With explicit `differenceIds`, the admin UI sends either the `selectionFilter` (a type name or `All`) or the `selectedKinds` array from the type table. The repair history includes these optional fields so it can label the selection separately from the types represented by the submitted IDs.
+The admin UI filters individual differences by a case-insensitive substring of their repository Path. It submits the selected `differenceIds` across pages. Selections made in the type table also send `selectedKinds` for the repair history. Earlier selections may have a `selectionFilter` containing a type name or `All`.
 
 The repair entry also includes `selectedDifferences`. It is available on submission for an explicit list of IDs and after validation for selections by kind or for the whole report. `GetRuns` includes the saved `repairedVersions` count for each repair, including committed versions from a repair that failed or was interrupted.
 
@@ -43,10 +43,10 @@ The POSTs accept an optional `Idempotency-Key` while the original run is retaine
 
 ## Report and storage
 
-Schema version 3 writes `comparison.csv` in UTF-8 with comma-separated columns and one record per detected difference. The file includes the header even when there are no differences. Missing values are empty cells. The check summary is saved as `summary.json` in the same directory and is also available in the `summary` property of `GetReport?checkId={checkId}&view=status`. Retained JSONL reports from schema versions 1 and 2 remain available for download and for compatible repair-capable providers.
+Schema version 4 writes `comparison.csv` in UTF-8 with comma-separated columns and one record per detected difference. The report uses the SQL Path when available and falls back to the stored Lucene Path. Rows are ordered by Path without regard to case, with missing paths at the end. The file includes the header even when there are no differences. Missing values are empty cells. The check summary is saved as `summary.json` in the same directory and is also available in the `summary` property of `GetReport?checkId={checkId}&view=status`. Retained reports from schema versions 1 through 3 remain available for download and for compatible repair-capable providers.
 
 ```csv
-differenceId,kind,versionId,nodeId,field,expected,actual,repairableByVersionId,nodeModificationDateUtc,versionModificationDateUtc,sqlNodeTimestamp,sqlVersionTimestamp,indexNodeTimestamp,indexVersionTimestamp
+differenceId,kind,versionId,nodeId,field,expected,actual,repairableByVersionId,nodeModificationDateUtc,versionModificationDateUtc,sqlNodeTimestamp,sqlVersionTimestamp,indexNodeTimestamp,indexVersionTimestamp,path
 ```
 
 The node and version modification dates, when available, are recorded as UTC. The row versions are decimal strings so a browser can preserve their full precision. The summary records the start, end and duration of the check and its SQL, Lucene and comparison phases. SQL and Lucene snapshots are independently captured, so live indexing can produce transient differences.
@@ -67,4 +67,4 @@ When a provider repairs a running index, a repository write can occur after it r
 
 ## Building across the two repositories
 
-The SQL webapps use the writer capability in `SenseNet.Search.Lucene29.Local` 7.6.0-alpha-1.2 for repair. Before the packages are published, add a local NuGet source and build `SenseNet.Search` 2.6.0-alpha-1.2 into it. Restore and build the Lucene Local project in `sn-search-lucene29` with the same source, then build the webapp with those packages.
+The SQL webapps use `SenseNet.Search.Lucene29.Local` 7.6.0-alpha-1.5 for Path export and repair. Before the packages are published, add a local NuGet source and build `SenseNet.Search` 2.6.0-alpha-1.5 into it. Restore and build the Lucene Local project in `sn-search-lucene29` with the same source, then build the webapp with those packages.

@@ -107,7 +107,7 @@ internal sealed class IndexIntegrityWorker(IndexIntegrityFileStore files, IIndex
         using (var writer = new IndexIntegrityReportWriter(partial, work.CheckCapacity))
         {
             var result = await provider.CheckAsync(work, writer.Write, cancel).ConfigureAwait(false);
-            cancel.ThrowIfCancellationRequested();
+            writer.CompleteReport(cancel);
             run.FinishedAtUtc = clock.GetUtcNow();
             run.DurationMs = (long)clock.GetElapsedTime(timestamp).TotalMilliseconds;
             summary = writer.Finish(result, run, summaryPartial);
