@@ -59,6 +59,23 @@
         <p class="error" role="alert" data-error hidden></p>
     </section>
 
+    <section class="panel" aria-labelledby="differences-heading" data-report hidden>
+        <fieldset class="integrity-fieldset" aria-labelledby="differences-heading" data-editor disabled>
+            <div class="integrity-bar">
+                <h2 id="differences-heading">Repair via subtree selection <span class="integrity-count" data-count></span></h2>
+                <div class="integrity-actions" data-selection-tools>
+                    <label class="integrity-filter">Path <input type="search" data-filter /></label>
+                    <button class="integrity-button" type="button" data-repair disabled>Repair selected (0)</button>
+                </div>
+            </div>
+            <p data-empty hidden></p>
+            <div data-tree-panel hidden>
+                <p class="integrity-tree-hint">Selecting a path includes all repairable differences in its subtree, across pages and search results.</p>
+                <div class="integrity-tree" data-tree></div>
+            </div>
+        </fieldset>
+    </section>
+
     <section class="panel" aria-labelledby="types-heading" data-types hidden>
         <h2 id="types-heading">Repair by difference types</h2>
         <p data-types-message hidden></p>
@@ -82,40 +99,6 @@
                     <button class="integrity-button" type="button" data-types-repair disabled>Repair</button>
                     <button class="integrity-button" type="button" data-types-repair-all disabled>Repair All</button>
                 </div>
-            </div>
-        </fieldset>
-    </section>
-
-    <section class="panel" aria-labelledby="differences-heading" data-report hidden>
-        <fieldset class="integrity-fieldset" aria-labelledby="differences-heading" data-editor disabled>
-            <div class="integrity-bar">
-                <h2 id="differences-heading">Repair based on specific selection <span class="integrity-count" data-count></span></h2>
-                <div class="integrity-actions" data-selection-tools>
-                    <label class="integrity-filter">Path <input type="search" data-filter /></label>
-                    <button class="integrity-button" type="button" data-repair disabled>Repair selected (0)</button>
-                </div>
-            </div>
-            <p data-empty hidden></p>
-            <div class="integrity-table-wrap" tabindex="0" data-table hidden>
-                <table class="integrity-table integrity-differences-table" aria-labelledby="differences-heading">
-                    <thead>
-                        <tr>
-                            <th scope="col">Select</th>
-                            <th scope="col">Path</th>
-                            <th scope="col">Type</th>
-                            <th scope="col">Version ID</th>
-                            <th scope="col">Field</th>
-                            <th scope="col">Expected</th>
-                            <th scope="col">Actual</th>
-                        </tr>
-                    </thead>
-                    <tbody data-rows></tbody>
-                </table>
-            </div>
-            <div class="integrity-actions integrity-pagination" data-pagination hidden>
-                <button class="integrity-button integrity-secondary" type="button" data-prev>Previous</button>
-                <span data-page-number aria-live="polite"></span>
-                <button class="integrity-button integrity-secondary" type="button" data-next>Next</button>
             </div>
         </fieldset>
     </section>

@@ -28,6 +28,7 @@ internal sealed record IntegrityRun(Guid CheckId, Guid Id, string SourceId, stri
     public string[]? RepairKinds { get; set; }
     public string? SelectionFilter { get; init; }
     public string[]? SelectedKinds { get; init; }
+    public string?[]? SubtreeRoots { get; init; }
     public long? RequestedDifferenceCount { get; init; }
     public bool IsRepair => CheckId != Id;
     public bool Active => Status is "queued" or "running";

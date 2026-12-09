@@ -67,6 +67,7 @@ public sealed class IndexIntegrityController(IServiceProvider services, IAntifor
                     repairKinds = repair.RepairKinds,
                     selectionFilter = repair.SelectionFilter,
                     selectedKinds = repair.SelectedKinds,
+                    subtreeRoots = repair.SubtreeRoots,
                     selectedDifferences = SelectedDifferences(repair),
                     repairedVersions = SummaryCount(repair, "repairedVersions")
                 }).ToArray()
@@ -85,7 +86,9 @@ public sealed class IndexIntegrityController(IServiceProvider services, IAntifor
         var hasKinds = kinds.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null);
         if (hasIds == hasKinds ||
             !hasIds && (request.SelectionFilter != null || request.SelectedKinds != null) ||
-            request.SelectionFilter != null && request.SelectedKinds != null)
+            request.SelectionFilter != null && request.SelectedKinds != null ||
+            request.SubtreeRoots != null && (!hasIds || request.SelectionFilter != null || request.SelectedKinds != null ||
+                request.SubtreeRoots.Length == 0))
             return Reject(StatusCodes.Status400BadRequest, "invalid_selection");
 
         if (hasIds)
@@ -124,7 +127,8 @@ public sealed class IndexIntegrityController(IServiceProvider services, IAntifor
                 }
                 selectedKindNames = selectionKinds.Select(kind => kind.ToString()).ToArray();
             }
-            return await StartRunAsync(check, new(ids.Order().ToArray(), null), selectionFilter, selectedKindNames);
+            return await StartRunAsync(check, new(ids.Order().ToArray(), null), selectionFilter, selectedKindNames,
+                request.SubtreeRoots?.Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
         }
 
         var keyword = kinds.ValueKind switch
@@ -205,7 +209,7 @@ public sealed class IndexIntegrityController(IServiceProvider services, IAntifor
     }
 
     private async Task<IActionResult> StartRunAsync(Guid? checkId, IntegritySelectionRequest? selection,
-        string? selectionFilter = null, string[]? selectedKinds = null)
+        string? selectionFilter = null, string[]? selectedKinds = null, string?[]? subtreeRoots = null)
     {
         if (UsesCookieAuthentication())
         {
@@ -268,6 +272,7 @@ public sealed class IndexIntegrityController(IServiceProvider services, IAntifor
             RepairKinds = selection?.Kinds?.Select(kind => kind.ToString()).ToArray(),
             SelectionFilter = selectionFilter,
             SelectedKinds = selectedKinds,
+            SubtreeRoots = subtreeRoots,
             RequestedDifferenceCount = selection?.DifferenceIds?.LongLength
         });
         if (reserved.Run == null)
@@ -315,6 +320,7 @@ public sealed class IndexIntegrityController(IServiceProvider services, IAntifor
         repairKinds = run.RepairKinds,
         selectionFilter = run.SelectionFilter,
         selectedKinds = run.SelectedKinds,
+        subtreeRoots = run.SubtreeRoots,
         selectedDifferences = SelectedDifferences(run),
         error = run.Error,
         summary = run.Summary
@@ -334,5 +340,5 @@ public sealed class IndexIntegrityController(IServiceProvider services, IAntifor
         new JsonResult(new { error }) { StatusCode = status };
 
     public sealed record RepairRequest(string? CheckId, JsonElement DifferenceIds, JsonElement Kinds,
-        string? SelectionFilter = null, string[]? SelectedKinds = null);
+        string? SelectionFilter = null, string[]? SelectedKinds = null, string?[]? SubtreeRoots = null);
 }

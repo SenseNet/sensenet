@@ -100,6 +100,9 @@ function setStartedAt(container, startedAt, relativeTimeAsOf) {
 
 function repairTypeLabel(repair) {
     if (repair.repairMode === "all") return "Selected types: All types";
+    if (repair.subtreeRoots?.length) {
+        return `Selected subtree:\n${repair.subtreeRoots.map(path => path ?? "No path").join("\n")}`;
+    }
     if (repair.selectionFilter) {
         return `Specific selection from: ${repair.selectionFilter === "All" ? "All types" : repair.selectionFilter}`;
     }
@@ -241,6 +244,298 @@ function countLabel(count, noun) {
     return `${count.toLocaleString()} ${noun}${count === 1 ? "" : "s"}`;
 }
 
+function buildDifferenceTree(rows, selected) {
+    function branch(parent, path, key, name) {
+        return { parent, path, key, name, children: [], differences: [], count: 0, repairable: 0, selected: 0 };
+    }
+
+    const root = branch(null, "", "", "report");
+    const byPath = new Map();
+    function getBranch(path) {
+        const key = path?.toLowerCase() ?? null;
+        const existing = byPath.get(key);
+        if (existing) return existing;
+
+        const separator = path?.lastIndexOf("/") ?? -1;
+        const parent = separator > 0 ? getBranch(path.slice(0, separator)) : root;
+        const node = branch(parent, path, key, path?.slice(separator + 1) || path || "No path");
+        parent.children.push(node);
+        byPath.set(key, node);
+        return node;
+    }
+
+    for (const row of rows) {
+        const node = getBranch(row.path || null);
+        node.differences.push(row);
+        const isSelected = row.repairable && selected.has(row.id);
+        for (let ancestor = node; ancestor; ancestor = ancestor.parent) {
+            ancestor.count++;
+            if (row.repairable) ancestor.repairable++;
+            if (isSelected) ancestor.selected++;
+        }
+    }
+    return { root, byPath };
+}
+
+function findMatchingPaths(node, query, results) {
+    if (node.key?.includes(query)) {
+        // The entire subtree matches once its path contains the query.
+        results.set(node, { children: node.children, matchesPath: true });
+        return node.count;
+    }
+
+    let count = 0;
+    const children = node.children.filter(child => {
+        const matches = findMatchingPaths(child, query, results);
+        count += matches;
+        return matches > 0;
+    });
+    if (count) results.set(node, { children, matchesPath: false });
+    return count;
+}
+
+function createDifferenceTreeView(container, selected, onSelectionChange) {
+    const pageSize = 50;
+    const viewState = () => ({ expanded: new Map(), childPages: new Map(), differencePages: new Map() });
+    const checkboxStates = new WeakMap();
+    const selectedBranches = new Set();
+    let tree;
+    let browsing = viewState();
+    let searching = viewState();
+    let query = "";
+    let matches;
+
+    function setDifferenceSelected(id, checked) {
+        if (checked) selected.add(id);
+        else selected.delete(id);
+    }
+
+    function adjustSelectedCount(node, change) {
+        for (let ancestor = node; ancestor; ancestor = ancestor.parent) {
+            ancestor.selected += change;
+            if (!ancestor.selected) selectedBranches.delete(ancestor.key);
+        }
+    }
+
+    function setSubtreeSelected(node, checked) {
+        const count = checked ? node.repairable : 0;
+        if (node.selected === count) return;
+        node.selected = count;
+        if (!checked) selectedBranches.delete(node.key);
+        for (const row of node.differences) {
+            if (row.repairable) setDifferenceSelected(row.id, checked);
+        }
+        for (const child of node.children) setSubtreeSelected(child, checked);
+    }
+
+    function getSelectedRoots() {
+        const roots = [];
+        function visit(node, coveredByBranchSelection) {
+            if (!node.selected) return;
+            const branchSelected = coveredByBranchSelection || selectedBranches.has(node.key);
+            if (branchSelected && node.selected === node.repairable) {
+                roots.push(node.path);
+                return;
+            }
+            if (node.differences.some(row => selected.has(row.id))) roots.push(node.path);
+            for (const child of node.children) visit(child, branchSelected);
+        }
+        for (const child of tree.children) visit(child, false);
+        return roots;
+    }
+
+    function selectionCheckbox(label, total, getCount, change) {
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.disabled = total === 0;
+        input.setAttribute("aria-label", label);
+        function sync() {
+            const count = getCount();
+            input.checked = count > 0 && count === total;
+            input.indeterminate = count > 0 && count < total;
+        }
+        checkboxStates.set(input, sync);
+        sync();
+        input.addEventListener("change", () => {
+            change(input.checked);
+            for (const checkbox of container.querySelectorAll('input[type="checkbox"]')) checkboxStates.get(checkbox)();
+            onSelectionChange();
+        });
+        return input;
+    }
+
+    function treeItem(...contents) {
+        const item = document.createElement("li");
+        const line = document.createElement("div");
+        line.className = "integrity-tree-row";
+        line.append(...contents);
+        item.append(line);
+        return item;
+    }
+
+    function renderDifference(node, row) {
+        const checkbox = selectionCheckbox(`Select difference ${row.id} in ${node.path ?? node.name}`,
+            row.repairable ? 1 : 0, () => Number(selected.has(row.id)), checked => {
+                setDifferenceSelected(row.id, checked);
+                adjustSelectedCount(node, checked ? 1 : -1);
+            });
+        const details = document.createElement("details");
+        details.className = "integrity-tree-details";
+        const summary = document.createElement("summary");
+        const label = [displayValue(row.kind)];
+        if (row.versionId != null) label.push(`Version ${row.versionId}`);
+        if (row.field) label.push(row.field);
+        summary.textContent = label.join(" · ");
+        const values = document.createElement("dl");
+        values.className = "integrity-tree-values";
+        for (const [name, value] of [["Path", row.path], ["Expected", row.expected], ["Actual", row.actual]]) {
+            const term = document.createElement("dt");
+            const description = document.createElement("dd");
+            term.textContent = name;
+            description.textContent = displayValue(value);
+            values.append(term, description);
+        }
+        details.append(summary, values);
+        return treeItem(checkbox, details);
+    }
+
+    function renderBranch(node, view) {
+        const path = node.path ?? node.name;
+        const checkbox = selectionCheckbox(`Select all repairable differences in ${path}`,
+            node.repairable, () => node.selected, checked => {
+                const previousCount = node.selected;
+                if (checked) selectedBranches.add(node.key);
+                setSubtreeSelected(node, checked);
+                adjustSelectedCount(node.parent, node.selected - previousCount);
+            });
+        const toggle = document.createElement("button");
+        toggle.type = "button";
+        toggle.className = "integrity-tree-toggle";
+        toggle.textContent = node.name;
+        toggle.title = path;
+        const count = document.createElement("span");
+        count.className = "integrity-tree-count";
+        count.textContent = countLabel(node.count, "difference");
+        const group = document.createElement("div");
+        group.className = "integrity-tree-group";
+        const item = treeItem(checkbox, toggle, count);
+        item.append(group);
+
+        function setExpanded(expanded) {
+            toggle.setAttribute("aria-expanded", expanded);
+            group.hidden = !expanded;
+            if (expanded) renderGroup(node, group, view);
+            else group.replaceChildren();
+        }
+        setExpanded(view.expanded.get(node.key) ?? matches?.has(node) ?? false);
+        toggle.addEventListener("click", () => {
+            const expanded = group.hidden;
+            view.expanded.set(node.key, expanded);
+            setExpanded(expanded);
+        });
+        return item;
+    }
+
+    function renderGroup(node, group, view) {
+        const match = matches?.get(node);
+        const children = match?.children ?? node.children;
+        const differences = match && !match.matchesPath ? [] : node.differences;
+        const path = node.path || node.name;
+        if (differences.length) {
+            renderList(differences, group, `Differences on ${path}`, node.key, view.differencePages,
+                row => renderDifference(node, row));
+        }
+        if (children.length) {
+            renderList(children, group, `Paths in ${path}`, node.key, view.childPages, child => renderBranch(child, view));
+        }
+    }
+
+    function renderList(entries, group, listLabel, key, pages, renderItem) {
+        const count = entries.length;
+        const lastPage = Math.ceil(count / pageSize) - 1;
+        let page = Math.min(pages.get(key) ?? 0, lastPage);
+        if (pages.has(key)) pages.set(key, page);
+        const list = document.createElement("ul");
+        list.className = "integrity-tree-list";
+        list.setAttribute("role", "list");
+        list.setAttribute("aria-label", listLabel);
+        group.append(list);
+
+        function renderPage() {
+            const items = document.createDocumentFragment();
+            for (const entry of entries.slice(page * pageSize, (page + 1) * pageSize)) items.append(renderItem(entry));
+            list.replaceChildren(items);
+        }
+        renderPage();
+        if (lastPage <= 0) return;
+
+        const pager = document.createElement("div");
+        pager.className = "integrity-actions integrity-tree-pagination";
+        const range = document.createElement("span");
+        range.setAttribute("role", "status");
+        const previous = pageButton("Previous", -1);
+        const next = pageButton("Next", 1);
+        function pageButton(label, offset) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "integrity-button integrity-secondary";
+            button.textContent = label;
+            button.setAttribute("aria-label", `${label} page · ${listLabel}`);
+            button.addEventListener("click", () => {
+                const hadFocus = document.activeElement === button;
+                page += offset;
+                pages.set(key, page);
+                renderPage();
+                updatePager();
+                if (hadFocus && button.disabled) (offset < 0 ? next : previous).focus();
+            });
+            return button;
+        }
+        function updatePager() {
+            const start = page * pageSize + 1;
+            const end = Math.min((page + 1) * pageSize, count);
+            range.textContent = `${start.toLocaleString()}–${end.toLocaleString()} / ${count.toLocaleString()}`;
+            previous.disabled = page === 0;
+            next.disabled = page === lastPage;
+        }
+        pager.append(previous, range, next);
+        group.append(pager);
+        updatePager();
+    }
+
+    return {
+        setRows(rows) {
+            const { root, byPath } = buildDifferenceTree(rows, selected);
+            tree = root;
+            for (const key of selectedBranches) {
+                if (!byPath.get(key)?.selected) selectedBranches.delete(key);
+            }
+        },
+        getSelectedRoots,
+        restoreRoots(roots) {
+            for (const path of roots ?? []) selectedBranches.add(path?.toLowerCase() ?? null);
+        },
+        render(pathFilter) {
+            if (pathFilter !== query) searching = viewState();
+            query = pathFilter;
+            matches = query ? new Map() : null;
+            const count = matches ? findMatchingPaths(tree, query, matches) : tree.count;
+            container.replaceChildren();
+            if (count) renderGroup(tree, container, matches ? searching : browsing);
+            return count;
+        },
+        reset() {
+            selectedBranches.clear();
+            tree = null;
+            matches = null;
+            browsing = viewState();
+            searching = viewState();
+            query = "";
+            container.replaceChildren();
+        }
+    };
+}
+
 function openWorkspace(root) {
     const { api, user, tokenHeader, token } = root.dataset;
     // Keep reports and pending repairs saved before the move to MVC.
@@ -257,17 +552,14 @@ function openWorkspace(root) {
     const typeRepairAllButton = control("types-repair-all");
     const refreshButton = control("refresh");
     const filter = control("filter");
-    const prev = control("prev");
-    const next = control("next");
     const selected = new Set();
+    const differenceTree = createDifferenceTreeView(control("tree"), selected, updateControls);
     const selectedKinds = new Set();
     const repairableByKind = new Map();
-    const pageSize = 25;
     let checkId;
     let checkRun;
     let repairRuns = [];
     let rows;
-    let page = 0;
     let relativeTimeAsOf = Date.now();
     let working = false;
     let ready = false;
@@ -443,42 +735,16 @@ function openWorkspace(root) {
         }
     }
 
-    function renderRows() {
+    function renderDifferenceTree() {
         const query = filter.value.trim().toLowerCase();
-        const visible = query ? rows.filter(row => row.path.toLowerCase().includes(query)) : rows;
-        const totalPages = Math.max(1, Math.ceil(visible.length / pageSize));
-        page = Math.min(page, totalPages - 1);
-        const fragment = document.createDocumentFragment();
-        for (const row of visible.slice(page * pageSize, (page + 1) * pageSize)) {
-            const tr = document.createElement("tr");
-            const checkbox = document.createElement("input");
-            checkbox.type = "checkbox";
-            checkbox.disabled = !row.repairable;
-            checkbox.checked = selected.has(row.id);
-            checkbox.setAttribute("aria-label", `Select difference ${row.id}`);
-            checkbox.addEventListener("change", () => {
-                if (checkbox.checked) selected.add(row.id);
-                else selected.delete(row.id);
-                updateControls();
-            });
-            tr.insertCell().append(checkbox);
-            for (const value of [row.path, row.kind, row.versionId, row.field, row.expected, row.actual]) {
-                tr.insertCell().textContent = displayValue(value);
-            }
-            fragment.append(tr);
-        }
-        control("rows").replaceChildren(fragment);
+        const matches = differenceTree.render(query);
         control("count").textContent = query
-            ? `${visible.length.toLocaleString()} / ${rows.length.toLocaleString()}`
+            ? `${matches.toLocaleString()} / ${rows.length.toLocaleString()}`
             : rows.length.toLocaleString();
         control("empty").textContent = rows.length ? "No differences match this path." : "No differences remain.";
-        control("empty").hidden = visible.length > 0;
-        control("table").hidden = !visible.length;
+        control("empty").hidden = matches > 0;
+        control("tree-panel").hidden = !matches;
         control("selection-tools").hidden = !rows.length;
-        control("pagination").hidden = totalPages === 1;
-        control("page-number").textContent = `Page ${page + 1} of ${totalPages}`;
-        prev.disabled = page === 0;
-        next.disabled = page + 1 >= totalPages;
         updateControls();
     }
 
@@ -492,7 +758,7 @@ function openWorkspace(root) {
         selected.clear();
         selectedKinds.clear();
         repairableByKind.clear();
-        page = 0;
+        differenceTree.reset();
         filter.value = "";
         control("types").hidden = true;
         control("report").hidden = true;
@@ -524,7 +790,8 @@ function openWorkspace(root) {
         }
         save(reportKey, { checkId, rows, version: reportCacheVersion });
         control("report").hidden = false;
-        renderRows();
+        differenceTree.setRows(rows);
+        renderDifferenceTree();
         const statistics = await statisticsRequest;
         renderTypes(statistics?.types);
         showRepairTotal(repairRuns.length ? statistics?.repairedVersions : null);
@@ -536,6 +803,7 @@ function openWorkspace(root) {
             for (const kind of attempt.kinds) selectedKinds.add(kind);
         } else {
             for (const id of attempt.ids) selected.add(id);
+            differenceTree.restoreRoots(attempt.subtreeRoots);
         }
     }
 
@@ -569,7 +837,8 @@ function openWorkspace(root) {
             const selection = attempt.all ? { kinds: "All" } : {
                 differenceIds: attempt.ids,
                 selectionFilter: attempt.filter,
-                selectedKinds: attempt.kinds
+                selectedKinds: attempt.kinds,
+                subtreeRoots: attempt.subtreeRoots
             };
             run = await post("Repair", { checkId, ...selection }, requestKey);
         } catch (error) {
@@ -659,25 +928,14 @@ function openWorkspace(root) {
         });
     }
 
-    repairButton.addEventListener("click", () => startRepair({ ids: [...selected] }));
+    repairButton.addEventListener("click", () => startRepair({ ids: [...selected], subtreeRoots: differenceTree.getSelectedRoots() }));
     typeRepairButton.addEventListener("click", () => {
         const ids = rows.filter(row => row.repairable && selectedKinds.has(row.kind)).map(row => row.id);
         startRepair({ ids, kinds: [...selectedKinds] });
     });
     typeRepairAllButton.addEventListener("click", () => startRepair({ all: true }));
     refreshButton.addEventListener("click", () => perform(refresh, true));
-    filter.addEventListener("input", () => {
-        page = 0;
-        renderRows();
-    });
-    prev.addEventListener("click", () => {
-        --page;
-        renderRows();
-    });
-    next.addEventListener("click", () => {
-        ++page;
-        renderRows();
-    });
+    filter.addEventListener("input", renderDifferenceTree);
     perform(refresh, true);
 }
 

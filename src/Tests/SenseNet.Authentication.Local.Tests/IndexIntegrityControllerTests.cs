@@ -192,6 +192,48 @@ public partial class AdminPagesTests
     });
 
     [TestMethod]
+    public Task IndexIntegrity_PreservesSubtreeRootsInRepairHistory() =>
+        Test(builder => builder.UseAccessProvider(new UserAccessProvider()), async () =>
+        {
+            var root = Directory.CreateTempSubdirectory("sensenet-integrity-test-");
+            try
+            {
+                using var server = CreateIntegrityServer(root.FullName, services =>
+                    services.AddSenseNetIndexIntegrityChecker<FakeProvider>(new ConfigurationBuilder()
+                        .AddInMemoryCollection(new Dictionary<string, string?>
+                        {
+                            ["Enabled"] = "true",
+                            ["MinimumFreeBytes"] = "0"
+                        }).Build()));
+                using var client = await CreateIntegrityClientAsync(server);
+                var files = server.Services.GetRequiredService<IndexIntegrityFileStore>();
+                var start = await RequestAsync(client, HttpMethods.Post, Route + "StartCheck", body: "{}");
+                Assert.AreEqual(202, start.StatusCode, start.Text);
+                var checkId = Body(start).GetProperty("checkId").GetGuid();
+                await WaitForCompletion(files, checkId, checkId);
+
+                string?[] roots = [FirstDifferencePath, "/Root/b", null];
+                var body = JsonSerializer.Serialize(new { checkId, differenceIds = new[] { 1, 2, 3 }, subtreeRoots = roots });
+                var repair = await RequestAsync(client, HttpMethods.Post, Route + "Repair", body: body);
+                Assert.AreEqual(202, repair.StatusCode, repair.Text);
+                var repairId = Body(repair).GetProperty("repairId").GetGuid();
+                await WaitForCompletion(files, checkId, repairId);
+
+                var status = await RequestAsync(client, HttpMethods.Get, Route + "GetReport",
+                    $"?checkId={checkId:D}&view=status&repairId={repairId:D}");
+                Assert.AreEqual(200, status.StatusCode, status.Text);
+                var listed = (await GetRunsAsync(client)).Single().GetProperty("repairs").EnumerateArray().Single();
+                foreach (var run in new[] { Body(repair), Body(status), listed })
+                    CollectionAssert.AreEqual(roots,
+                        run.GetProperty("subtreeRoots").EnumerateArray().Select(path => path.GetString()).ToArray());
+            }
+            finally
+            {
+                root.Delete(recursive: true);
+            }
+        });
+
+    [TestMethod]
     public Task IndexIntegrity_RepairsDistinctVersionsInSqlBatches()
     {
         var root = Path.Combine(Path.GetTempPath(), "sensenet-integrity-test-" + Guid.NewGuid());
