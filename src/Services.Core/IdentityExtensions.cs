@@ -139,7 +139,13 @@ namespace SenseNet.Extensions.DependencyInjection
                 if (context.Request.Path.StartsWithSegments("/health"))
                     HealthAccessEvaluator.SetAuthenticatedUser(context, user);
 
-                User.Current = user ?? User.DefaultUser;
+                try
+                {
+                    User.Current = user ?? User.DefaultUser;
+                }
+                catch // do not do anything
+                {
+                }
 
                 if (next != null)
                     await next();

@@ -12,6 +12,8 @@ images do not reference this module and remain unchanged. The dedicated host is 
 SQL repository API with local authentication, not a separate authentication server.
 Its checked-in mode is `Disabled`; enable it explicitly in deployment configuration.
 
+The SQL LocalAuth host also serves `/admin/login`. During partial repository startup, the admin sign-in fallback needs database access to read the configured user and an existing API key. The index integrity checker additionally needs the sensenet storage schema and content type definitions. [Admin pages during partial repository startup](index-integrity-checker.md#admin-pages-during-partial-repository-startup)
+
 For a custom host, reference the module and call
 `services.AddSenseNetLocalAuthentication(configuration)` **after** registering the external
 scheme. `AddSenseNetMsSqlProviders` registers `IUserAuthenticationLock`, which serializes each user

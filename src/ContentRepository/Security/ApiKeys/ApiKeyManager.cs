@@ -18,11 +18,11 @@ namespace SenseNet.ContentRepository.Security.ApiKeys
     /// Default implementation of <see cref="IApiKeyManager"/> that uses the <see cref="AccessTokenVault"/>
     /// api to manage api keys.
     /// </summary>
-    internal class ApiKeyManager : IApiKeyManager, IApiKeyCacheInvalidator
+    public class ApiKeyManager : IApiKeyManager, IApiKeyCacheInvalidator
     {
         private const string FeatureName = "apikey";
         private readonly ILogger _logger;
-        private readonly HealthCheckerKeyValidator _healthKey;
+        protected readonly HealthCheckerKeyValidator _healthKey;
 
         public ApiKeyManager(ILogger<ApiKeyManager> logger, IOptions<ApiKeysOptions> apiKeys,
             HealthCheckerKeyValidator healthKey = null)
@@ -31,7 +31,7 @@ namespace SenseNet.ContentRepository.Security.ApiKeys
             _healthKey = healthKey ?? new HealthCheckerKeyValidator(apiKeys);
         }
 
-        public async Task<IUser> GetUserByApiKeyAsync(string apiKey, CancellationToken cancel)
+        public virtual async Task<IUser> GetUserByApiKeyAsync(string apiKey, CancellationToken cancel)
         {
             if (string.IsNullOrEmpty(apiKey))
                 return null;
@@ -114,7 +114,7 @@ namespace SenseNet.ContentRepository.Security.ApiKeys
             await AccessTokenVault.DeleteTokensByFeatureAsync(FeatureName, cancel).ConfigureAwait(false);
         }
 
-        private void AssertPermissions(int userId)
+        protected void AssertPermissions(int userId)
         {
             if (IsUserAllowed(userId)) 
                 return;
@@ -140,7 +140,7 @@ namespace SenseNet.ContentRepository.Security.ApiKeys
 
         private static MemoryCache CreateCache() => new(new MemoryCacheOptions { SizeLimit = 1024 });
 
-        private async Task<AccessToken> GetTokenAsync(string apiKey, CancellationToken cancel)
+        protected async Task<AccessToken> GetTokenAsync(string apiKey, CancellationToken cancel)
         {
             while (true)
             {

@@ -17,6 +17,11 @@ Enable the checker in the host configuration and restart the webapp.
 
 The host selects the provider at startup. A custom host with sensenet authentication references `SenseNet.AdminPages` and calls `AddSenseNetIndexIntegrityChecker<TProvider>` with its `sensenet:indexIntegrity` configuration section. Call `AddSenseNetIndexIntegrityApi` and `MapSenseNetIndexIntegrityApi` to register the MVC endpoints. A host that already calls `AddSenseNetAdminPages` and `MapSenseNetAdminPages` includes the API. The provider implements `IIndexIntegrityProvider` and declares whether it supports checking and repair.
 
+## Admin pages during partial repository startup
+
+- **Sign-in.** In the SQL LocalAuth host, the `/admin/login` fallback reads the user and API key directly from SQL. It needs a reachable repository database, an enabled user listed by repository path in `sensenet:authentication:AdminPagesUsers`, and an existing, unexpired API key for that user. The fallback itself can read these records before the sensenet storage schema has loaded.
+- **Index integrity check.** In addition to SQL and index access, a new check with the default provider needs the sensenet storage schema and content type definitions to load successfully. The checker uses them to identify content types excluded from indexing. They can load on demand during a check.
+
 ## Admin endpoints
 
 The MVC operations under `/admin/index-integrity` are available to sensenet administrators. For cookie-authenticated POST requests, send the host's antiforgery token in its configured request header (`RequestVerificationToken` by default).

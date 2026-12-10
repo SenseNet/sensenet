@@ -101,6 +101,7 @@ namespace SnWebApplication.Api.Sql.LocalAuth
                         .UseLucene29LocalSearchEngine(searchEngineLogger,
                             Path.Combine(Environment.CurrentDirectory, "App_Data", "LocalIndex"));
                 })
+                .AddSenseNetApiKeyManager<AdminPageApiKeyManager>()
                 .AddSenseNetExecutionFrameIndexCatchUpProvider()
                 .AddEFCSecurityDataProvider()
                 .AddSenseNetMsSqlProviders(configureInstallation: installOptions =>

@@ -3,12 +3,10 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using SenseNet.ApplicationModel;
-using SenseNet.Configuration;
 using SenseNet.ContentRepository.Search;
 using SenseNet.ContentRepository.Search.Indexing.Integrity;
 using SenseNet.OData.Operations.IndexIntegrity;
@@ -21,26 +19,16 @@ namespace SenseNet.AdminPages.Areas.Admin.Controllers;
 [Area("Admin")]
 [Route(AdminPagesExtensions.IndexIntegrityPath)]
 public sealed class IndexIntegrityController(IServiceProvider services, IAntiforgery antiforgery,
-    IOptions<AntiforgeryOptions> antiforgeryOptions) : Controller
+    IOptions<AntiforgeryOptions> antiforgeryOptions) : AdminControllerBase
 {
     private const string ReportRoute = "SenseNetAdminIndexIntegrityReport";
     private static readonly SemaphoreSlim IndexStartupLock = new(1, 1);
     private readonly IndexIntegrityFileStore? _files = services.GetService<IndexIntegrityFileStore>();
 
-    public override void OnActionExecuting(ActionExecutingContext context)
+    protected override IActionResult? GetEarlyResult()
     {
         Response.Headers.CacheControl = "no-store";
-        if (_files == null)
-            context.Result = NotFound();
-        else if (RepositoryUser.Current is not { Enabled: true } user ||
-                 user.Id == Identifiers.VisitorUserId)
-            context.Result = StatusCode(StatusCodes.Status403Forbidden);
-    }
-
-    public override void OnActionExecuted(ActionExecutedContext context)
-    {
-        if (context.Result is ForbidResult)
-            context.Result = StatusCode(StatusCodes.Status403Forbidden);
+        return _files == null ? NotFound() : null;
     }
 
     [HttpPost("StartCheck")]
