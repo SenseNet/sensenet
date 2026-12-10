@@ -8,7 +8,9 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Net.Http.Headers;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using SenseNet.AdminPages;
@@ -16,6 +18,8 @@ using SenseNet.Configuration;
 using SenseNet.ContentRepository;
 using SenseNet.ContentRepository.Security;
 using SenseNet.ContentRepository.Security.ApiKeys;
+using SenseNet.ContentRepository.Storage;
+using SenseNet.ContentRepository.Storage.Data;
 using SenseNet.ContentRepository.Storage.Security;
 using SenseNet.Extensions.DependencyInjection;
 using SenseNet.Tests.Core;
@@ -51,15 +55,14 @@ public partial class AdminPagesTests : TestBase
     [DataTestMethod]
     [DataRow("")]
     [DataRow("/portal")]
-    public Task AdminPages_ApplyTheSameAccessRulesToBothDashboardRoutes(string pathBase) => Test(builder => builder.UseAccessProvider(new UserAccessProvider()), async () =>
+    public Task AdminPages_ApplyTheSameAccessRulesToBothDashboardRoutes(string pathBase) => TestAdminPageUserFallback(async () =>
     {
         var apiKeys = Providers.Instance.Services.GetRequiredService<IApiKeyManager>();
         var expires = DateTime.UtcNow.AddMinutes(10);
         var adminKey = await apiKeys.CreateApiKeyAsync(User.Administrator.Id, expires, CancellationToken.None);
-        var member = new User(User.Administrator.Parent) { Name = "AdminPagesMember", Enabled = true };
-        await member.SaveAsync(CancellationToken.None);
-        var memberKey = await apiKeys.CreateApiKeyAsync(member.Id, expires, CancellationToken.None);
-        using var server = CreateServer(apiKeys, pathBase);
+        var (configuredUser, configuredKey) = await CreateUserRequiringFallbackAsync("AdminPagesConfiguredUser");
+        var (_, unconfiguredKey) = await CreateUserRequiringFallbackAsync("AdminPagesUnconfiguredUser");
+        using var server = CreateServer(apiKeys, pathBase, services => ConfigureAdminPageUsers(services, configuredUser.Path));
         using var client = CreateClient(server);
 
         foreach (var route in new[] { "/admin", "/admin/index" })
@@ -72,13 +75,14 @@ public partial class AdminPagesTests : TestBase
             Assert.AreEqual(pathBase + "/admin/login", login.AbsolutePath);
             Assert.AreEqual(target, QueryHelpers.ParseQuery(login.Query)["returnUrl"].ToString());
 
-            using var memberResponse = await GetWithApiKey(client, target, memberKey.Value);
-            Assert.AreEqual(HttpStatusCode.Forbidden, memberResponse.StatusCode);
-            using var adminResponse = await GetWithApiKey(client, target, adminKey.Value);
-            Assert.AreEqual(HttpStatusCode.OK, adminResponse.StatusCode);
-            var html = await adminResponse.Content.ReadAsStringAsync();
+            using var unconfigured = await GetWithApiKey(client, target, unconfiguredKey.Value);
+            Assert.AreEqual(HttpStatusCode.Redirect, unconfigured.StatusCode);
+            Assert.AreEqual(visitor.Headers.Location, unconfigured.Headers.Location);
+            using var configured = await GetWithApiKey(client, target, configuredKey.Value);
+            Assert.AreEqual(HttpStatusCode.OK, configured.StatusCode);
+            var html = await configured.Content.ReadAsStringAsync();
             StringAssert.Contains(html, "Dashboard");
-            StringAssert.Contains(html, WebUtility.HtmlEncode(User.Administrator.Username));
+            StringAssert.Contains(html, WebUtility.HtmlEncode(configuredUser.Username));
             StringAssert.Contains(html, pathBase + "/admin/logout");
             StringAssert.Contains(html, pathBase + "/admin/index-integrity");
             var scriptLink = Regex.Match(html,
@@ -110,16 +114,16 @@ public partial class AdminPagesTests : TestBase
 
     [TestMethod]
     public Task AdminPages_IndexIntegrityUsesTheAdminRouteAndConfiguredAntiforgeryHeader() =>
-        Test(builder => builder.UseAccessProvider(new UserAccessProvider()), async () =>
+        TestAdminPageUserFallback(async () =>
         {
             var apiKeys = Providers.Instance.Services.GetRequiredService<IApiKeyManager>();
-            var expires = DateTime.UtcNow.AddMinutes(10);
-            var adminKey = await apiKeys.CreateApiKeyAsync(User.Administrator.Id, expires, CancellationToken.None);
-            var member = new User(User.Administrator.Parent) { Name = "IndexIntegrityMember", Enabled = true };
-            await member.SaveAsync(CancellationToken.None);
-            var memberKey = await apiKeys.CreateApiKeyAsync(member.Id, expires, CancellationToken.None);
-            using var server = CreateServer(apiKeys, "/portal",
-                configureServices: services => services.AddAntiforgery(options => options.HeaderName = "X-Admin-Token"));
+            var (configuredUser, configuredKey) = await CreateUserRequiringFallbackAsync("IndexIntegrityConfiguredUser");
+            var (_, unconfiguredKey) = await CreateUserRequiringFallbackAsync("IndexIntegrityUnconfiguredUser");
+            using var server = CreateServer(apiKeys, "/portal", services =>
+            {
+                ConfigureAdminPageUsers(services, configuredUser.Path);
+                services.AddAntiforgery(options => options.HeaderName = "X-Admin-Token");
+            });
             using var client = CreateClient(server);
             const string pagePath = "/portal/admin/index-integrity";
 
@@ -128,12 +132,13 @@ public partial class AdminPagesTests : TestBase
             var login = new Uri(client.BaseAddress!, visitor.Headers.Location!);
             Assert.AreEqual(pagePath, QueryHelpers.ParseQuery(login.Query)["returnUrl"].ToString());
 
-            using var memberResponse = await GetWithApiKey(client, pagePath, memberKey.Value);
-            Assert.AreEqual(HttpStatusCode.Forbidden, memberResponse.StatusCode);
+            using var unconfigured = await GetWithApiKey(client, pagePath, unconfiguredKey.Value);
+            Assert.AreEqual(HttpStatusCode.Redirect, unconfigured.StatusCode);
+            Assert.AreEqual(visitor.Headers.Location, unconfigured.Headers.Location);
 
-            using var adminResponse = await GetWithApiKey(client, pagePath, adminKey.Value);
-            Assert.AreEqual(HttpStatusCode.OK, adminResponse.StatusCode);
-            var html = WebUtility.HtmlDecode(await adminResponse.Content.ReadAsStringAsync());
+            using var configured = await GetWithApiKey(client, pagePath, configuredKey.Value);
+            Assert.AreEqual(HttpStatusCode.OK, configured.StatusCode);
+            var html = WebUtility.HtmlDecode(await configured.Content.ReadAsStringAsync());
             StringAssert.Contains(html, "data-api=\"/portal/admin/index-integrity/\"");
             StringAssert.Contains(html, "data-token-header=\"X-Admin-Token\"");
             StringAssert.Matches(html, new Regex("data-token=\"[^\"]+\""));
@@ -274,6 +279,43 @@ public partial class AdminPagesTests : TestBase
             using var admin = await GetWithApiKey(client, target, key.Value);
             Assert.AreEqual(HttpStatusCode.NotFound, admin.StatusCode);
         });
+
+    private Task TestAdminPageUserFallback(Func<Task> test) =>
+        Test2(services => services.AddSenseNetDataStore<UnavailableAdminUsersDataStore>(),
+            builder => builder.UseAccessProvider(new UserAccessProvider()), test);
+
+    private static async Task<(User User, ApiKey Key)> CreateUserRequiringFallbackAsync(string name)
+    {
+        var user = new User(User.Administrator.Parent) { Name = name, Enabled = true };
+        await user.SaveAsync(CancellationToken.None);
+        Assert.IsFalse(user.IsInGroup(Identifiers.AdministratorsGroupId));
+        var apiKeys = Providers.Instance.Services.GetRequiredService<IApiKeyManager>();
+        var key = await apiKeys.CreateApiKeyAsync(user.Id, DateTime.UtcNow.AddMinutes(10), CancellationToken.None);
+        ((UnavailableAdminUsersDataStore)Providers.Instance.DataStore).UnavailableUserIds.Add(user.Id);
+        return (user, key);
+    }
+
+    private static void ConfigureAdminPageUsers(IServiceCollection services, params string[] paths)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(paths.Select((path, index) =>
+            new KeyValuePair<string, string?>($"sensenet:authentication:AdminPagesUsers:{index}", path))).Build();
+        services.AddSingleton<IConfiguration>(configuration);
+        services.AddSenseNetApiKeyManager<AdminPageApiKeyManager>();
+    }
+
+    private sealed class UnavailableAdminUsersDataStore(DataProvider provider, ILogger<DataStore> logger)
+        : DataStore(provider, logger), IDataStore
+    {
+        public HashSet<int> UnavailableUserIds { get; } = [];
+
+        Task<NodeHead> IDataStore.LoadNodeHeadAsync(int nodeId, CancellationToken cancel)
+        {
+            if (UnavailableUserIds.Contains(nodeId))
+                throw new InvalidOperationException("Simulated repository user load failure.");
+
+            return base.LoadNodeHeadAsync(nodeId, cancel);
+        }
+    }
 
     private static TestServer CreateServer(IApiKeyManager apiKeys, string pathBase,
         Action<IServiceCollection>? configureServices = null, Action<IEndpointRouteBuilder>? configureEndpoints = null,

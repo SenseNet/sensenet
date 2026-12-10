@@ -317,15 +317,20 @@ public partial class AdminPagesTests
     public Task IndexIntegrity_ReportsRepairsAndRetiresPreviousCheck()
     {
         var root = Path.Combine(Path.GetTempPath(), "sensenet-integrity-test-" + Guid.NewGuid());
-        return Test(builder => builder.UseAccessProvider(new UserAccessProvider()), async () =>
+        return TestAdminPageUserFallback(async () =>
         {
+            var (configuredUser, configuredKey) = await CreateUserRequiringFallbackAsync("IndexIntegrityApiConfiguredUser");
+            var (_, unconfiguredKey) = await CreateUserRequiringFallbackAsync("IndexIntegrityApiUnconfiguredUser");
             using var server = CreateIntegrityServer(root, services =>
+            {
+                ConfigureAdminPageUsers(services, configuredUser.Path);
                 services.AddSenseNetIndexIntegrityChecker<FakeProvider>(new ConfigurationBuilder()
-                .AddInMemoryCollection(new Dictionary<string, string?>
-                {
-                    ["Enabled"] = "true",
-                    ["MinimumFreeBytes"] = "0"
-                }).Build()));
+                    .AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        ["Enabled"] = "true",
+                        ["MinimumFreeBytes"] = "0"
+                    }).Build());
+            });
             using var client = await CreateIntegrityClientAsync(server);
             using var anonymousClient = CreateClient(server);
             var services = server.Services;
@@ -340,13 +345,12 @@ public partial class AdminPagesTests
 
                 Assert.AreEqual(0, (await GetRunsAsync(client)).Length);
 
-                var member = new User(User.Administrator.Parent) { Name = "IndexIntegrityApiMember", Enabled = true };
-                await member.SaveAsync(CancellationToken.None);
-                var memberKey = await services.GetRequiredService<IApiKeyManager>()
-                    .CreateApiKeyAsync(member.Id, DateTime.UtcNow.AddMinutes(10), CancellationToken.None);
-                var memberRuns = await RequestAsync(anonymousClient, HttpMethods.Get, Route + "GetRuns",
-                    setup: request => request.Headers.Add("apikey", memberKey.Value));
-                Assert.AreEqual(403, memberRuns.StatusCode, memberRuns.Text);
+                var unconfiguredRuns = await RequestAsync(anonymousClient, HttpMethods.Get, Route + "GetRuns",
+                    setup: request => request.Headers.Add("apikey", unconfiguredKey.Value));
+                Assert.AreEqual(403, unconfiguredRuns.StatusCode, unconfiguredRuns.Text);
+                var configuredRuns = await RequestAsync(anonymousClient, HttpMethods.Get, Route + "GetRuns",
+                    setup: request => request.Headers.Add("apikey", configuredKey.Value));
+                Assert.AreEqual(200, configuredRuns.StatusCode, configuredRuns.Text);
 
                 var cookieHeader = "SenseNetApiKey=" + client.DefaultRequestHeaders.GetValues("apikey").Single();
                 var cookie = await RequestAsync(anonymousClient, HttpMethods.Post, Route + "StartCheck", body: "{}",
