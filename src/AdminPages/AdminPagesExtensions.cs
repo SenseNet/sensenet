@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.FileProviders;
 using SenseNet.AdminPages.Areas.Admin.Controllers;
 
@@ -26,6 +27,7 @@ public static class AdminPagesExtensions
     public static IServiceCollection AddSenseNetAdminPages(this IServiceCollection services)
     {
         services.AddTransient<IStartupFilter, AdminAssetsStartupFilter>();
+        services.TryAddSingleton<AdminPageUserLoader>();
         services.AddControllersWithViews().AddApplicationPart(typeof(AdminPagesExtensions).Assembly);
         return services;
     }
@@ -35,6 +37,7 @@ public static class AdminPagesExtensions
 
     public static IServiceCollection AddSenseNetIndexIntegrityApi(this IServiceCollection services)
     {
+        services.TryAddSingleton<AdminPageUserLoader>();
         services.AddControllers().AddApplicationPart(typeof(IndexIntegrityController).Assembly);
         services.AddAntiforgery();
         return services;

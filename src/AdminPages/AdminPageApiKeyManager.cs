@@ -1,8 +1,6 @@
-﻿using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Logging;
+﻿using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using SenseNet.AdminPages.Areas.Admin.Controllers;
-using SenseNet.Configuration;
 using SenseNet.ContentRepository;
 using SenseNet.ContentRepository.Security.ApiKeys;
 using SenseNet.ContentRepository.Storage;
@@ -15,12 +13,12 @@ namespace SenseNet.AdminPages
 {
     public class AdminPageApiKeyManager : ApiKeyManager
     {
-        private readonly IConfiguration _configuration;
+        private readonly AdminPageUserLoader _userLoader;
 
         public AdminPageApiKeyManager(ILogger<AdminPageApiKeyManager> logger, IOptions<ApiKeysOptions> apiKeys,
-            IConfiguration configuration, HealthCheckerKeyValidator healthKey = null) : base(logger, apiKeys, healthKey)
+            AdminPageUserLoader userLoader, HealthCheckerKeyValidator healthKey = null) : base(logger, apiKeys, healthKey)
         {
-            _configuration = configuration;
+            _userLoader = userLoader;
         }
 
         public override async Task<IUser> GetUserByApiKeyAsync(string apiKey, CancellationToken cancel)
@@ -50,9 +48,7 @@ namespace SenseNet.AdminPages
 
         private async Task<IUser> LoadUserAsync(int userId, CancellationToken cancel)
         {
-            var paths = _configuration.GetSection("sensenet:authentication:AdminPagesUsers")
-                .Get<string[]>() ?? Array.Empty<string>();
-            var data = await Providers.Instance.DataStore.LoadAdminPageUsersAsync(paths, cancel);
+            var data = await _userLoader.LoadAsync(cancel).ConfigureAwait(false);
 
             var userData = data.FirstOrDefault(d => d.NodeId == userId);
             if (userData == null)

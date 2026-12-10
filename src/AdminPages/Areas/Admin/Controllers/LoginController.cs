@@ -1,7 +1,6 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing.Matching;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Newtonsoft.Json.Linq;
 using SenseNet.AdminPages.Areas.Admin.Models;
@@ -20,7 +19,7 @@ namespace SenseNet.AdminPages.Areas.Admin.Controllers;
 
 [Area("Admin")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class LoginController(IApiKeyManager apiKeys, IConfiguration configuration, ILogger<LoginController> logger,
+public sealed class LoginController(IApiKeyManager apiKeys, AdminPageUserLoader userLoader, ILogger<LoginController> logger,
     PasswordValidationLimiter passwordValidationLimiter) : Controller
 {
     private const string SenseNetAuthCookie = ".sn.auth";
@@ -105,7 +104,7 @@ public sealed class LoginController(IApiKeyManager apiKeys, IConfiguration confi
         IReadOnlyList<AdminPageUserData> candidates;
         try
         {
-            candidates = await LoadAdminPageUsersAsync(cancel);
+            candidates = await userLoader.LoadAsync(cancel);
         }
         catch (Exception error) when (!cancel.IsCancellationRequested)
         {
@@ -177,13 +176,6 @@ public sealed class LoginController(IApiKeyManager apiKeys, IConfiguration confi
         var emailUsers = candidates.Where(user => !string.IsNullOrEmpty(user.Email) &&
             string.Equals(user.Email, username, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
         return emailUsers.Length == 1 ? emailUsers[0] : null;
-    }
-
-    private Task<IReadOnlyList<AdminPageUserData>> LoadAdminPageUsersAsync(CancellationToken cancel)
-    {
-        var paths = configuration.GetSection("sensenet:authentication:AdminPagesUsers").Get<string[]>()
-            ?? Array.Empty<string>();
-        return Providers.Instance.DataStore.LoadAdminPageUsersAsync(paths, cancel);
     }
 
     private static bool IsAdministrator(RepositoryUser? user) =>
