@@ -31,6 +31,15 @@ namespace SenseNet.Search.Indexing
         Task StartAsync(TextWriter consoleOut, CancellationToken cancellationToken);
 
         /// <summary>
+        /// Starts the indexing engine for maintenance operations such as index integrity checks and repairs.
+        /// </summary>
+        /// <remarks>Maintenance startup operates independently of the query engine.</remarks>
+        /// <param name="consoleOut">The writer for startup messages.</param>
+        /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>
+        /// <returns>A task that completes when the indexing engine is ready for maintenance.</returns>
+        Task StartForMaintenanceAsync(TextWriter consoleOut, CancellationToken cancellationToken);
+
+        /// <summary>
         /// Stops the indexing and releases all inner and outer resources.  This is not a destructor.
         /// </summary>
         /// <param name="cancellationToken">The token to monitor for cancellation requests.</param>

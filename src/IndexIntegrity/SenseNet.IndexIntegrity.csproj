@@ -16,12 +16,13 @@
 
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <InternalsVisibleTo Include="SenseNet.AdminPages" />
+    <InternalsVisibleTo Include="SenseNet.Authentication.Local.Tests" />
     <InternalsVisibleTo Include="SenseNet.ODataTests" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\ContentRepository\SenseNet.ContentRepository.csproj" />
-    <ProjectReference Include="..\OData\SenseNet.OData.csproj" />
     <ProjectReference Include="..\Search\SenseNet.Search.csproj" />
     <ProjectReference Include="..\Storage\SenseNet.Storage.csproj" />
   </ItemGroup>

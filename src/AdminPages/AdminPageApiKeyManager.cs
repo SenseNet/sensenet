@@ -1,0 +1,71 @@
+﻿using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using SenseNet.AdminPages.Areas.Admin.Controllers;
+using SenseNet.ContentRepository;
+using SenseNet.ContentRepository.Security.ApiKeys;
+using SenseNet.ContentRepository.Storage;
+using SenseNet.ContentRepository.Storage.Data;
+using SenseNet.ContentRepository.Storage.Security;
+using SenseNet.Storage.Security;
+using System.Threading.Channels;
+
+namespace SenseNet.AdminPages
+{
+    public class AdminPageApiKeyManager : ApiKeyManager
+    {
+        private readonly AdminPageUserLoader _userLoader;
+
+        public AdminPageApiKeyManager(ILogger<AdminPageApiKeyManager> logger, IOptions<ApiKeysOptions> apiKeys,
+            AdminPageUserLoader userLoader, HealthCheckerKeyValidator healthKey = null) : base(logger, apiKeys, healthKey)
+        {
+            _userLoader = userLoader;
+        }
+
+        public override async Task<IUser> GetUserByApiKeyAsync(string apiKey, CancellationToken cancel)
+        {
+            if (string.IsNullOrEmpty(apiKey))
+                return null;
+
+            if (_healthKey.Matches(apiKey))
+                return _healthKey.IsValid(apiKey) ? HealthCheckerUser.Instance : null;
+
+            var token = await GetTokenAsync(apiKey, cancel).ConfigureAwait(false);
+
+            if (token == null || token.UserId == 0 || token.ExpirationDate <= DateTime.UtcNow)
+                return null;
+            AssertPermissions(token.UserId);
+
+            try
+            {
+                return await Node.LoadAsync<User>(token.UserId, cancel);
+            }
+            catch
+            {
+                return await LoadUserAsync(token.UserId, cancel);
+            }
+
+        }
+
+        private async Task<IUser> LoadUserAsync(int userId, CancellationToken cancel)
+        {
+            var data = await _userLoader.LoadAsync(cancel).ConfigureAwait(false);
+
+            var userData = data.FirstOrDefault(d => d.NodeId == userId);
+            if (userData == null)
+                return null;
+
+            return new AdminPageUser
+            {
+                Email = "",
+                Enabled = userData.Enabled,
+                Domain = userData.Domain,
+                FullName = userData.LoginName,
+                Id = userId,
+                IsAuthenticated = true,
+                Name = userData.LoginName,
+                Path = userData.Path,
+                Username = userData.Domain + "\\" + userData.LoginName,
+            };
+        }
+    }
+}

@@ -3,7 +3,6 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using SenseNet.ContentRepository.Search.Indexing.Integrity;
-using SenseNet.OData.Operations;
 using SenseNet.OData.Operations.IndexIntegrity;
 
 namespace SenseNet.Extensions.DependencyInjection;
@@ -35,7 +34,6 @@ public static class IndexIntegrityExtensions
         services.TryAddSingleton<IndexIntegrityFileStore>();
         services.TryAddSingleton<IndexIntegrityWorker>();
         services.AddHostedService(provider => provider.GetRequiredService<IndexIntegrityWorker>());
-        services.AddAntiforgery();
-        return services.AddSenseNetODataController<IndexIntegrityController>(IndexIntegrityController.RouteName);
+        return services;
     }
 }

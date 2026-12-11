@@ -6,7 +6,7 @@ public partial class MsSqlDataProvider : IIndexIntegrityDataSource
 {
     private const string IntegrityVersionsSql = """
         SELECT V.VersionId, CONVERT(bigint, V.[Timestamp]), N.NodeId, CONVERT(bigint, N.[Timestamp]),
-               N.LastMajorVersionId, N.LastMinorVersionId, N.ModificationDate, V.ModificationDate, N.NodeTypeId
+               N.LastMajorVersionId, N.LastMinorVersionId, N.ModificationDate, V.ModificationDate, N.NodeTypeId, N.[Path]
         FROM dbo.Versions AS V INNER JOIN dbo.Nodes AS N ON N.NodeId = V.NodeId
         """;
 

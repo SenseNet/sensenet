@@ -76,5 +76,5 @@ public abstract partial class RelationalDataProviderBase
             reader.IsDBNull(4) ? null : reader.GetInt32(4), reader.IsDBNull(5) ? null : reader.GetInt32(5),
             DateTime.SpecifyKind(reader.GetDateTime(6), DateTimeKind.Utc),
             DateTime.SpecifyKind(reader.GetDateTime(7), DateTimeKind.Utc),
-            !excludedNodeTypes.Contains(reader.GetInt32(8)));
+            !excludedNodeTypes.Contains(reader.GetInt32(8))) { Path = reader.GetString(9) };
 }

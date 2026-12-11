@@ -44,6 +44,68 @@ namespace SenseNet.ContentRepository.Storage.Data
         public abstract SnDataContext CreateDataContext(CancellationToken cancellationToken);
         /* =============================================================================================== Nodes */
         
+        /// <inheritdoc />
+        public override async Task<IReadOnlyList<AdminPageUserData>> LoadAdminPageUsersAsync(
+            IReadOnlyCollection<string> paths, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var result = new List<AdminPageUserData>();
+
+            // Limit the number of parameters in each statement.
+            foreach (var batch in paths.Chunk(1000))
+            {
+                using var ctx = CreateDataContext(cancellationToken);
+                var parameters = batch.Select((path, index) => ctx.CreateParameter("@Path" + index, DbType.String, path))
+                    .ToArray();
+                var parameterNames = string.Join(", ", parameters.Select(parameter => parameter.ParameterName));
+                var sql = string.Format(CultureInfo.InvariantCulture, LoadAdminPageUsersScript, parameterNames);
+
+                var users = await ctx.ExecuteReaderAsync(sql, cmd => cmd.Parameters.AddRange(parameters),
+                    async (reader, cancel) =>
+                    {
+                        var rows = new List<AdminPageUserData>();
+                        while (await reader.ReadAsync(cancel).ConfigureAwait(false))
+                            rows.Add(ReadAdminPageUserData(reader));
+
+                        return rows;
+                    }).ConfigureAwait(false);
+                result.AddRange(users);
+            }
+
+            return result;
+        }
+
+        /// <summary>SQL template with a placeholder for the path parameter names.</summary>
+        protected virtual string LoadAdminPageUsersScript =>
+            throw new NotSupportedException("This data provider does not support loading admin page users.");
+
+        private static AdminPageUserData ReadAdminPageUserData(DbDataReader reader)
+        {
+            var properties = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (!reader.IsDBNull(2))
+            {
+                foreach (var line in reader.GetString(2).Split(new[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var separator = line.IndexOf(':');
+                    if (separator <= 0)
+                        continue;
+
+                    var name = line[..separator];
+                    if (name is "Enabled" or "Domain" or "FullName" or "PasswordHash" or "LoginName" or "Email")
+                        properties[name] = line[(separator + 1)..];
+                }
+            }
+
+            string ReadString(string name) =>
+                properties.GetValueOrDefault(name)?.Replace("\\r\\n", "\r\n").Replace("\\\\", "\\");
+
+            var enabled = int.TryParse(properties.GetValueOrDefault("Enabled"), NumberStyles.Integer,
+                CultureInfo.InvariantCulture, out var storedEnabled) && storedEnabled != 0;
+            return new AdminPageUserData(reader.GetInt32(0), reader.GetString(1), enabled,
+                ReadString("Domain"), ReadString("FullName"), ReadString("PasswordHash"), ReadString("LoginName"),
+                reader.GetDateTime(3), ReadString("Email"));
+        }
+
         public override async Task InsertNodeAsync(NodeHeadData nodeHeadData, VersionData versionData, DynamicPropertyData dynamicData,
             CancellationToken cancellationToken)
         {

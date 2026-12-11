@@ -69,6 +69,10 @@ namespace SenseNet.ContentRepository.Storage.Data
 
         /* =============================================================================================== Nodes */
 
+        public virtual Task<IReadOnlyList<AdminPageUserData>> LoadAdminPageUsersAsync(IReadOnlyCollection<string> paths,
+            CancellationToken cancellationToken) =>
+            throw new NotSupportedException("The data provider does not support loading admin page users.");
+
         /// <summary>
         /// Persists brand new objects that contain all static and dynamic properties of the node.
         /// Writes back the newly generated ids and timestamps to the provided [nodeHeadData], [versionData] 

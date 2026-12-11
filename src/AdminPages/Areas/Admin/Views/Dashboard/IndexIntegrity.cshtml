@@ -1,0 +1,107 @@
+@using Microsoft.AspNetCore.Antiforgery
+@using SenseNet.AdminPages
+@using RepositoryUser = SenseNet.ContentRepository.User
+@inject IAntiforgery Antiforgery
+@{
+    ViewData["Title"] = "I3C2";
+    var tokens = Antiforgery.GetAndStoreTokens(Context);
+}
+
+<a class="integrity-back" asp-route="SenseNetAdminDashboard">← Dashboard</a>
+<h1>Integrated Index Integrity and Consistency Checker</h1>
+
+<div class="integrity-workspace" data-integrity-page
+     data-api="@Url.Content($"~{AdminPagesExtensions.IndexIntegrityPath}/")" data-user="@RepositoryUser.Current.Id"
+     data-token-header="@tokens.HeaderName" data-token="@tokens.RequestToken">
+    <aside class="integrity-warning" aria-labelledby="direct-server-warning-heading">
+        <h2 id="direct-server-warning-heading">WARNING</h2>
+        <p>
+            To check or repair an index, open this page using the server’s direct URL.
+            A load balancer can send requests to different servers, and each server has its own index and reports.
+        </p>
+    </aside>
+
+    <section class="panel" aria-labelledby="run-heading">
+        <div class="integrity-bar">
+            <h2 id="run-heading">Runs</h2>
+            <div class="integrity-actions">
+                <button class="integrity-button integrity-secondary" type="button" data-refresh>Refresh status</button>
+                <button class="integrity-button" type="button" data-start disabled>Start check</button>
+            </div>
+        </div>
+        <div class="integrity-table-wrap" tabindex="0">
+            <table class="integrity-table integrity-run-table" aria-labelledby="run-heading">
+                <thead>
+                    <tr>
+                        <th scope="col">Run</th>
+                        <th scope="col">Started</th>
+                        <th scope="col">Duration</th>
+                        <th scope="col">Outcome</th>
+                        <th scope="col">Type</th>
+                        <th scope="col">Differences</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <th scope="row">Check</th>
+                        <td data-check-started>—</td>
+                        <td data-check-duration>—</td>
+                        <td><span class="integrity-badge" data-status aria-live="polite">Loading status…</span></td>
+                        <td></td>
+                        <td data-check-differences>—</td>
+                    </tr>
+                </tbody>
+                <tbody data-repair-rows></tbody>
+            </table>
+        </div>
+        <progress class="integrity-progress" aria-label="Index integrity operation in progress" data-progress hidden></progress>
+        <p data-result aria-live="polite" hidden></p>
+        <p class="error" role="alert" data-error hidden></p>
+    </section>
+
+    <section class="panel" aria-labelledby="differences-heading" data-report hidden>
+        <fieldset class="integrity-fieldset" aria-labelledby="differences-heading" data-editor disabled>
+            <div class="integrity-bar">
+                <h2 id="differences-heading">Repair via subtree selection <span class="integrity-count" data-count></span></h2>
+                <div class="integrity-actions" data-selection-tools>
+                    <label class="integrity-filter">Path <input type="search" data-filter /></label>
+                    <button class="integrity-button" type="button" data-repair disabled>Repair selected (0)</button>
+                </div>
+            </div>
+            <p data-empty hidden></p>
+            <div data-tree-panel hidden>
+                <p class="integrity-tree-hint">Selecting a path includes all repairable differences in its subtree, across pages and search results.</p>
+                <div class="integrity-tree" data-tree></div>
+            </div>
+        </fieldset>
+    </section>
+
+    <section class="panel" aria-labelledby="types-heading" data-types hidden>
+        <h2 id="types-heading">Repair by difference types</h2>
+        <p data-types-message hidden></p>
+        <fieldset class="integrity-fieldset" aria-labelledby="types-heading" data-types-editor disabled>
+            <div class="integrity-table-wrap" tabindex="0" data-types-table hidden>
+                <table class="integrity-table integrity-types-table" aria-labelledby="types-heading">
+                    <thead>
+                        <tr>
+                            <th scope="col">Select</th>
+                            <th scope="col">Type</th>
+                            <th scope="col">Found</th>
+                            <th scope="col">Repaired</th>
+                        </tr>
+                    </thead>
+                    <tbody data-types-rows></tbody>
+                </table>
+            </div>
+            <div class="integrity-actions integrity-types-actions">
+                <span data-types-count aria-live="polite">0 differences selected</span>
+                <div class="integrity-types-buttons">
+                    <button class="integrity-button" type="button" data-types-repair disabled>Repair</button>
+                    <button class="integrity-button" type="button" data-types-repair-all disabled>Repair All</button>
+                </div>
+            </div>
+        </fieldset>
+    </section>
+
+</div>
+<script type="module" src="@Url.Content(AdminAssetsStartupFilter.IndexIntegrityScriptUrl)"></script>

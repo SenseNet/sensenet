@@ -41,7 +41,8 @@ public class MsSqlIndexIntegrityTests
                 CREATE TABLE dbo.Nodes
                 (
                     NodeId int PRIMARY KEY, NodeTypeId int NOT NULL, LastMajorVersionId int NULL,
-                    LastMinorVersionId int NOT NULL, ModificationDate datetime2 NOT NULL, [Timestamp] rowversion
+                    LastMinorVersionId int NOT NULL, ModificationDate datetime2 NOT NULL,
+                    [Path] nvarchar(450) NOT NULL, [Timestamp] rowversion
                 );
                 CREATE TABLE dbo.Versions
                 (
@@ -49,8 +50,9 @@ public class MsSqlIndexIntegrityTests
                     IndexDocument nvarchar(max) NULL, [Timestamp] rowversion
                 );
                 CREATE TABLE dbo.IndexingActivities (IndexingActivityId int IDENTITY PRIMARY KEY);
-                INSERT dbo.Nodes (NodeId, NodeTypeId, LastMinorVersionId, ModificationDate)
-                    VALUES (21, 10, 42, '2020-01-01T00:00:01'), (22, 11, 43, '2020-01-01T00:00:00');
+                INSERT dbo.Nodes (NodeId, NodeTypeId, LastMinorVersionId, ModificationDate, [Path])
+                    VALUES (21, 10, 42, '2020-01-01T00:00:01', N'/Root/árvíz'),
+                           (22, 11, 43, '2020-01-01T00:00:00', N'/Root/excluded');
                 INSERT dbo.Versions (VersionId, NodeId, ModificationDate)
                     VALUES (42, 21, '2020-01-01T00:00:02'), (43, 22, '2020-01-01T00:00:03');
                 INSERT dbo.IndexingActivities DEFAULT VALUES;
@@ -73,11 +75,14 @@ public class MsSqlIndexIntegrityTests
             CollectionAssert.AreEqual(new[] { 42, 43 }, rows.Select(row => row.VersionId).ToArray());
             Assert.IsTrue(rows[0].IndexingEnabled);
             Assert.IsFalse(rows[1].IndexingEnabled);
+            Assert.AreEqual("/Root/árvíz", rows[0].Path);
+            Assert.AreEqual("/Root/excluded", rows[1].Path);
             Assert.AreEqual(new DateTime(2020, 1, 1, 0, 0, 2, DateTimeKind.Utc), rows[0].VersionModificationDateUtc);
 
             // Put the matching ID after more than 4,000 characters to catch a truncated string parameter.
             var selectedIds = Enumerable.Range(10_000, 1000).Append(42).ToArray();
             var current = (await provider.ReadIntegrityVersionsAsync(selectedIds, excluded, timeout.Token)).Single();
+            Assert.AreEqual(rows[0].Path, current.Path);
             Assert.AreEqual(new DateTime(2020, 1, 1, 0, 0, 4, DateTimeKind.Utc), current.VersionModificationDateUtc);
             Assert.IsTrue(current.VersionTimestamp > rows[0].VersionTimestamp);
         }

@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading;
 using Microsoft.AspNetCore.Cors.Infrastructure;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -12,6 +13,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Newtonsoft.Json;
+using SenseNet.AdminPages;
 using SenseNet.AI.Text;
 using SenseNet.AI.Text.SemanticKernel;
 using SenseNet.AI.Vision;
@@ -105,6 +107,7 @@ namespace WebAppTests
             var configuration = configurationBuilder.Build();
 
             var serviceCollection = new ServiceCollection();
+            serviceCollection.AddSingleton<IConfiguration>(configuration);
             var cnOptions = Options.Create<ConnectionStringOptions>(new ConnectionStringOptions { Repository = "fake" });
             serviceCollection.AddSingleton<IOptions<ConnectionStringOptions>>(cnOptions);
 
@@ -791,6 +794,12 @@ namespace WebAppTests
                 platformSpecificExpectations: GetMsSqlPlatform(),
                 customizedExpectations: new Dictionary<Type, object>
                 {
+                    {typeof(IStartupFilter), new[] {
+                        typeof(AdminPagesExtensions).Assembly.GetType("SenseNet.AdminPages.AdminAssetsStartupFilter",
+                            throwOnError: true)
+                    }},
+                    {typeof(IApiKeyManager), typeof(AdminPageApiKeyManager)},
+                    {typeof(AdminPageUserLoader), typeof(AdminPageUserLoader)},
                     {typeof(IIndexCatchUpProvider), typeof(ExecutionFrameIndexCatchUpProvider)},
                     {typeof(IMessageProvider), typeof(DefaultMessageProvider)},
                     {typeof(IInstallPackageDescriptor), typeof(InstallPackageDescriptor)},

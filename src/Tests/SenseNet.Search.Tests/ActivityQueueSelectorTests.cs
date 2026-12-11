@@ -58,6 +58,11 @@ namespace SenseNet.Search.Tests
                 Running = true;
                 return Task.CompletedTask;
             }
+            public Task StartForMaintenanceAsync(TextWriter consoleOut, CancellationToken cancellationToken)
+            {
+                Running = true;
+                return Task.CompletedTask;
+            }
             public Task ShutDownAsync(CancellationToken cancellationToken)
             {
                 Running = false;

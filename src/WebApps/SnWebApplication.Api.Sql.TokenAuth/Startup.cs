@@ -12,6 +12,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
+using SenseNet.AdminPages;
 using SenseNet.Configuration;
 using SenseNet.ContentRepository;
 using SenseNet.ContentRepository.Security.ApiKeys;
@@ -35,6 +36,7 @@ namespace SnWebApplication.Api.Sql.TokenAuth
         public void ConfigureServices(IServiceCollection services)
         {
             services.AddRazorPages();
+            services.AddSenseNetAdminPages();
 
             JwtSecurityTokenHandler.DefaultMapInboundClaims = false;
 
@@ -93,6 +95,7 @@ namespace SnWebApplication.Api.Sql.TokenAuth
                         .UseLucene29LocalSearchEngine(searchEngineLogger,
                             Path.Combine(Environment.CurrentDirectory, "App_Data", "LocalIndex"));
                 })
+                .AddSenseNetApiKeyManager<AdminPageApiKeyManager>()
                 .AddSenseNetExecutionFrameIndexCatchUpProvider()
                 .AddEFCSecurityDataProvider()
                 .AddSenseNetMsSqlProviders(configureInstallation: installOptions =>
@@ -140,6 +143,7 @@ namespace SnWebApplication.Api.Sql.TokenAuth
             // [sensenet]: custom CORS policy
             app.UseSenseNetCors();
             // [sensenet]: use Authentication and set User.Current
+            app.UseSenseNetAdminPageAuthentication();
             app.UseSenseNetAuthentication();
 
             // [sensenet]: MembershipExtender middleware
@@ -160,6 +164,7 @@ namespace SnWebApplication.Api.Sql.TokenAuth
             app.UseEndpoints(endpoints =>
             {
                 endpoints.MapRazorPages();
+                endpoints.MapSenseNetAdminPages();
 
                 endpoints.MapGet("/", async context =>
                 {

@@ -96,6 +96,10 @@ namespace SenseNet.ContentRepository.Storage.Data
 
         /* =============================================================================================== Nodes */
 
+        /// <summary>Loads the latest stored properties for the configured admin page users.</summary>
+        public Task<IReadOnlyList<AdminPageUserData>> LoadAdminPageUsersAsync(IReadOnlyCollection<string> paths,
+            CancellationToken cancellationToken);
+
         /// <summary>
         /// Saves <see cref="Node"/> data to the underlying database. A new version may be created or
         /// an existing one updated based on the algorithm and values provided in the settings parameter.
