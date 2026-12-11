@@ -38,7 +38,7 @@ public sealed class LoginController(IApiKeyManager apiKeys, AdminPageUserLoader 
     public async Task<IActionResult> Index(string? returnUrl)
     {
         var target = GetReturnUrl(returnUrl);
-        return await IsAdministrator(RepositoryUser.Current as RepositoryUser, HttpContext.RequestAborted)
+        return await IsAdministrator(RepositoryUser.Current, HttpContext.RequestAborted)
             ? LocalRedirect(target)
             : View(new AdminLoginModel { ReturnUrl = target });
     }
@@ -178,14 +178,17 @@ public sealed class LoginController(IApiKeyManager apiKeys, AdminPageUserLoader 
         return emailUsers.Length == 1 ? emailUsers[0] : null;
     }
 
-    private async Task<bool> IsAdministrator(RepositoryUser? user, CancellationToken cancel)
+    private async Task<bool> IsAdministrator(IUser user, CancellationToken cancel)
     {
-        //return user is { Enabled: true } && user.Id != Identifiers.VisitorUserId && user.IsInGroup(Identifiers.AdministratorsGroupId);
         if (!user.Enabled || user.Id is Identifiers.VisitorUserId or Identifiers.StartupUserId)
             return false;
 
+        if (user is AdminPageUser)
+            return user.IsAuthenticated;
+
         try
         {
+            using var x = new SystemAccount();
             if (!user.IsInGroup(SenseNet.ContentRepository.Group.Administrators))
                 return false;
             return true;

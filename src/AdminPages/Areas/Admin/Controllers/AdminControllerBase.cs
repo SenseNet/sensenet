@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using SenseNet.Configuration;
 using SenseNet.ContentRepository;
 using SenseNet.ContentRepository.Security.ApiKeys;
+using SenseNet.ContentRepository.Storage.Security;
 using SenseNet.Services.Core.Authentication;
 using System.Threading.Channels;
 using RepositoryUser = SenseNet.ContentRepository.User;
@@ -24,26 +25,43 @@ public abstract class AdminControllerBase(AdminPageUserLoader userLoader) : Cont
         
         var user = RepositoryUser.Current;
         if (!user.Enabled || user.Id is Identifiers.VisitorUserId or Identifiers.StartupUserId)
-            context.Result = AccessDenied();
-
-        var snUser = user as SenseNet.ContentRepository.User;
-        if (snUser != null)
         {
-            try
-            {
-                if (!snUser.IsInGroup(Group.Administrators))
-                    context.Result = AccessDenied();
-            }
-            catch
-            {
-                var candidates = userLoader.LoadAsync(default).GetAwaiter().GetResult();
-                if (candidates == null)
-                    context.Result = AccessDenied();
-                var adminPageUser = candidates.FirstOrDefault(u => u.Path.Equals(user.Path, StringComparison.OrdinalIgnoreCase));
-                if (adminPageUser == null)
-                    context.Result = AccessDenied();
+            context.Result = AccessDenied();
+            return;
+        }
 
+        if (user is AdminPageUser)
+            return;
+
+        try
+        {
+            using var x = new SystemAccount();
+            if (!user.IsInGroup(Group.Administrators))
+                context.Result = AccessDenied();
+            return;
+        }
+        catch // do nothing
+        {
+        }
+
+        try
+        {
+            var candidates = userLoader.LoadAsync(default).GetAwaiter().GetResult();
+            if (candidates == null)
+            {
+                context.Result = AccessDenied();
+                return;
             }
+            var adminPageUser = candidates.FirstOrDefault(u => u.Path.Equals(user.Path, StringComparison.OrdinalIgnoreCase));
+            if (adminPageUser == null)
+            {
+                context.Result = AccessDenied();
+                return;
+            }
+        }
+        catch
+        {
+            context.Result = AccessDenied();
         }
     }
 
