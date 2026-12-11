@@ -107,6 +107,7 @@ namespace WebAppTests
             var configuration = configurationBuilder.Build();
 
             var serviceCollection = new ServiceCollection();
+            serviceCollection.AddSingleton<IConfiguration>(configuration);
             var cnOptions = Options.Create<ConnectionStringOptions>(new ConnectionStringOptions { Repository = "fake" });
             serviceCollection.AddSingleton<IOptions<ConnectionStringOptions>>(cnOptions);
 
@@ -797,6 +798,8 @@ namespace WebAppTests
                         typeof(AdminPagesExtensions).Assembly.GetType("SenseNet.AdminPages.AdminAssetsStartupFilter",
                             throwOnError: true)
                     }},
+                    {typeof(IApiKeyManager), typeof(AdminPageApiKeyManager)},
+                    {typeof(AdminPageUserLoader), typeof(AdminPageUserLoader)},
                     {typeof(IIndexCatchUpProvider), typeof(ExecutionFrameIndexCatchUpProvider)},
                     {typeof(IMessageProvider), typeof(DefaultMessageProvider)},
                     {typeof(IInstallPackageDescriptor), typeof(InstallPackageDescriptor)},
