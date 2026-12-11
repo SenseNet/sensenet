@@ -9,7 +9,7 @@ namespace SenseNet.AdminPages
 {
     internal class AdminPageUser : IUser
     {
-        public bool Enabled { get => true; set { return; }}
+        public bool Enabled { get; set; }
 
         public string Domain { get; set; }
 
