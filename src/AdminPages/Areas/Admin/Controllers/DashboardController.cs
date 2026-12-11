@@ -7,6 +7,10 @@ namespace SenseNet.AdminPages.Areas.Admin.Controllers;
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class DashboardController : AdminControllerBase
 {
+    public DashboardController(AdminPageUserLoader userLoader) : base(userLoader)
+    {
+    }
+
     protected override IActionResult AccessDenied()
     {
         var loginPath = Request.PathBase.Add(AdminPagesExtensions.LoginPath).ToUriComponent();

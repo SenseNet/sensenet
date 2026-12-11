@@ -1,12 +1,17 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.Extensions.Logging;
 using SenseNet.Configuration;
+using SenseNet.ContentRepository;
+using SenseNet.ContentRepository.Security.ApiKeys;
+using SenseNet.Services.Core.Authentication;
+using System.Threading.Channels;
 using RepositoryUser = SenseNet.ContentRepository.User;
 
 namespace SenseNet.AdminPages.Areas.Admin.Controllers;
 
-public abstract class AdminControllerBase : Controller
+public abstract class AdminControllerBase(AdminPageUserLoader userLoader) : Controller
 {
     public sealed override void OnActionExecuting(ActionExecutingContext context)
     {
@@ -16,10 +21,30 @@ public abstract class AdminControllerBase : Controller
             context.Result = earlyResult;
             return;
         }
-
-        if (RepositoryUser.Current is not { Enabled: true } user ||
-            user.Id is Identifiers.VisitorUserId or Identifiers.StartupUserId)
+        
+        var user = RepositoryUser.Current;
+        if (!user.Enabled || user.Id is Identifiers.VisitorUserId or Identifiers.StartupUserId)
             context.Result = AccessDenied();
+
+        var snUser = user as SenseNet.ContentRepository.User;
+        if (snUser != null)
+        {
+            try
+            {
+                if (!snUser.IsInGroup(Group.Administrators))
+                    context.Result = AccessDenied();
+            }
+            catch
+            {
+                var candidates = userLoader.LoadAsync(default).GetAwaiter().GetResult();
+                if (candidates == null)
+                    context.Result = AccessDenied();
+                var adminPageUser = candidates.FirstOrDefault(u => u.Path.Equals(user.Path, StringComparison.OrdinalIgnoreCase));
+                if (adminPageUser == null)
+                    context.Result = AccessDenied();
+
+            }
+        }
     }
 
     public sealed override void OnActionExecuted(ActionExecutedContext context)

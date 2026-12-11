@@ -18,8 +18,8 @@ namespace SenseNet.AdminPages.Areas.Admin.Controllers;
 
 [Area("Admin")]
 [Route(AdminPagesExtensions.IndexIntegrityPath)]
-public sealed class IndexIntegrityController(IServiceProvider services, IAntiforgery antiforgery,
-    IOptions<AntiforgeryOptions> antiforgeryOptions) : AdminControllerBase
+public sealed class IndexIntegrityController(IServiceProvider services, AdminPageUserLoader userLoader,
+    IAntiforgery antiforgery, IOptions<AntiforgeryOptions> antiforgeryOptions) : AdminControllerBase(userLoader)
 {
     private const string ReportRoute = "SenseNetAdminIndexIntegrityReport";
     private static readonly SemaphoreSlim IndexStartupLock = new(1, 1);

@@ -35,10 +35,10 @@ public sealed class LoginController(IApiKeyManager apiKeys, AdminPageUserLoader 
     }
 
     [HttpGet]
-    public IActionResult Index(string? returnUrl)
+    public async Task<IActionResult> Index(string? returnUrl)
     {
         var target = GetReturnUrl(returnUrl);
-        return IsAdministrator(RepositoryUser.Current as RepositoryUser)
+        return await IsAdministrator(RepositoryUser.Current as RepositoryUser, HttpContext.RequestAborted)
             ? LocalRedirect(target)
             : View(new AdminLoginModel { ReturnUrl = target });
     }
@@ -58,7 +58,7 @@ public sealed class LoginController(IApiKeyManager apiKeys, AdminPageUserLoader 
         {
             var user = await BsTools.LoginByNameOrEmailAsync<RepositoryUser>(
                 model.Username!, model.Password!, null, HttpContext, logger, cancellationToken);
-            if (user is null || !IsAdministrator(user))
+            if (user is null || !await IsAdministrator(user, HttpContext.RequestAborted))
                 return SignInFailed(model.Username, target);
 
             var keys = await SystemAccount.ExecuteAsync(() =>
@@ -178,8 +178,39 @@ public sealed class LoginController(IApiKeyManager apiKeys, AdminPageUserLoader 
         return emailUsers.Length == 1 ? emailUsers[0] : null;
     }
 
-    private static bool IsAdministrator(RepositoryUser? user) =>
-        user is { Enabled: true } && user.Id != Identifiers.VisitorUserId && user.IsInGroup(Identifiers.AdministratorsGroupId);
+    private async Task<bool> IsAdministrator(RepositoryUser? user, CancellationToken cancel)
+    {
+        //return user is { Enabled: true } && user.Id != Identifiers.VisitorUserId && user.IsInGroup(Identifiers.AdministratorsGroupId);
+        if (!user.Enabled || user.Id is Identifiers.VisitorUserId or Identifiers.StartupUserId)
+            return false;
+
+        try
+        {
+            if (!user.IsInGroup(SenseNet.ContentRepository.Group.Administrators))
+                return false;
+            return true;
+        }
+        catch // do nothing
+        {
+        }
+
+        try
+        {
+            var candidates = await userLoader.LoadAsync(cancel).ConfigureAwait(false);
+            if (candidates == null)
+                return false;
+            var adminPageUser = candidates.FirstOrDefault(u => u.Path.Equals(user.Path, StringComparison.OrdinalIgnoreCase));
+            if (adminPageUser == null)
+                return false;
+        }
+        catch (Exception error) when (!cancel.IsCancellationRequested)
+        {
+            logger.LogWarning("Configured admin page users could not be loaded ({ErrorType}).", error.GetType().Name);
+            return false;
+        }
+
+        return true;
+    }
 
     private string GetReturnUrl(string? returnUrl)
     {
