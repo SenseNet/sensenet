@@ -74,8 +74,8 @@ public static class FeatureOperations
     {
         const string cacheKey = "features";
 
-        if (FeatureCache.TryGetValue(cacheKey, out var cachedFeatures))
-            return cachedFeatures;
+        if (FeatureCache.TryGetValue(cacheKey, out var cachedResponse))
+            return cachedResponse;
 
         var logger = context.RequestServices.GetRequiredService<ILogger<FeatureInfo>>();
         var snFeatures = context.RequestServices.GetServices<ISnFeature>();
@@ -100,11 +100,6 @@ public static class FeatureOperations
 
         logger.LogTrace("Adding feature list with {count} items to the cache.", features.Length);
 
-        FeatureCache.Set(cacheKey, features, TimeSpan.FromSeconds(30));
-
-        return new
-        {
-            features
-        };
+        return FeatureCache.Set(cacheKey, new { features }, TimeSpan.FromSeconds(30));
     }
 }
