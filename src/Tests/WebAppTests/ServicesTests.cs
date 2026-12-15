@@ -14,10 +14,6 @@ using Microsoft.Extensions.Options;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Newtonsoft.Json;
 using SenseNet.AdminPages;
-using SenseNet.AI.Text;
-using SenseNet.AI.Text.SemanticKernel;
-using SenseNet.AI.Vision;
-using SenseNet.AI.Vision.Azure;
 using SenseNet.ApplicationModel;
 using SenseNet.BackgroundOperations;
 using SenseNet.Communication.Messaging;
@@ -28,7 +24,6 @@ using SenseNet.ContentRepository.Diagnostics;
 using SenseNet.ContentRepository.Email;
 using SenseNet.ContentRepository.InMemory;
 using SenseNet.ContentRepository.Packaging;
-using SenseNet.ContentRepository.Packaging.Steps.Internal;
 using SenseNet.ContentRepository.Search;
 using SenseNet.ContentRepository.Search.Indexing;
 using SenseNet.ContentRepository.Security;
@@ -47,7 +42,6 @@ using SenseNet.ContentRepository.Storage.Security;
 using SenseNet.Diagnostics;
 using SenseNet.Events;
 using SenseNet.Extensions.DependencyInjection;
-using SenseNet.IntegrationTests.Infrastructure;
 using SenseNet.IntegrationTests.MsSql.Infrastructure;
 using SenseNet.IntegrationTests.MsSql.Platforms;
 using SenseNet.IntegrationTests.Platforms;
@@ -86,7 +80,6 @@ using SenseNet.Tests.Core;
 using SenseNet.Tests.Core.Implementations;
 using SenseNet.Tools;
 using SenseNet.Tools.Diagnostics;
-using SenseNet.Tools.Features;
 using SenseNet.Tools.SnInitialDataGenerator;
 using SenseNet.WebHooks;
 using BlobStorage = SenseNet.ContentRepository.Storage.Data.BlobStorage;
@@ -646,19 +639,6 @@ namespace WebAppTests
                     {typeof(IClientMetadataProvider), typeof(ClientMetadataProvider)},
 
                     {typeof(ISnTracer), typeof(SnDebugViewTracer)},
-                    {typeof(ISnFeature), new []
-                    {
-                        typeof(SummaryGenerator),
-                        typeof(ContentQueryGenerator),
-                        typeof(ContentTypeGenerator),
-                        typeof(ContentManager),
-                        typeof(ImageGenerator)
-                    }},
-                    {typeof(ISummaryGenerator), typeof(SummaryGenerator)},
-                    {typeof(IContentQueryGenerator), typeof(ContentQueryGenerator)},
-                    {typeof(IContentTypeGenerator ), typeof(ContentTypeGenerator)},
-                    {typeof(IContentManager), typeof(ContentManager)},
-                    {typeof(IImageGenerator), typeof(ImageGenerator)},
                     {typeof(NodeObserver), new[] {
                         typeof(AppCacheInvalidator),
                         typeof(AppStorageInvalidator),
@@ -703,19 +683,6 @@ namespace WebAppTests
                     {typeof(IClientMetadataProvider), typeof(ClientMetadataProvider)},
 
                     {typeof(ISnTracer), typeof(SnDebugViewTracer)},
-                    {typeof(ISnFeature), new []
-                    {
-                        typeof(SummaryGenerator),
-                        typeof(ContentQueryGenerator),
-                        typeof(ContentTypeGenerator),
-                        typeof(ContentManager),
-                        typeof(ImageGenerator)
-                    }},
-                    {typeof(ISummaryGenerator), typeof(SummaryGenerator)},
-                    {typeof(IContentQueryGenerator), typeof(ContentQueryGenerator)},
-                    {typeof(IContentTypeGenerator ), typeof(ContentTypeGenerator)},
-                    {typeof(IContentManager), typeof(ContentManager)},
-                    {typeof(IImageGenerator), typeof(ImageGenerator)},
                     {typeof(NodeObserver), new[] {
                         typeof(AppCacheInvalidator),
                         typeof(AppStorageInvalidator),
@@ -760,19 +727,6 @@ namespace WebAppTests
                     // more controllers: {typeof(__Controller), typeof(__Controller)},
                     {typeof(ISnService), new[] {typeof(WopiService) }},
                     {typeof(IClientMetadataProvider), typeof(ClientMetadataProvider)},
-                    {typeof(ISnFeature), new []
-                    {
-                        typeof(SummaryGenerator),
-                        typeof(ContentQueryGenerator),
-                        typeof(ContentTypeGenerator),
-                        typeof(ContentManager),
-                        typeof(ImageGenerator)
-                    }},
-                    {typeof(ISummaryGenerator), typeof(SummaryGenerator)},
-                    {typeof(IContentQueryGenerator), typeof(ContentQueryGenerator)},
-                    {typeof(IContentTypeGenerator ), typeof(ContentTypeGenerator)},
-                    {typeof(IContentManager), typeof(ContentManager)},
-                    {typeof(IImageGenerator), typeof(ImageGenerator)},
                     {typeof(NodeObserver), new[] {
                         typeof(AppCacheInvalidator),
                         typeof(AppStorageInvalidator),
@@ -825,19 +779,6 @@ namespace WebAppTests
                     // more controllers: {typeof(__Controller), typeof(__Controller)},
                     {typeof(ISnService), new[] {typeof(WopiService) }},
                     {typeof(IClientMetadataProvider), typeof(ClientMetadataProvider)},
-                    {typeof(ISnFeature), new []
-                    {
-                        typeof(SummaryGenerator),
-                        typeof(ContentQueryGenerator),
-                        typeof(ContentTypeGenerator),
-                        typeof(ContentManager),
-                        typeof(ImageGenerator)
-                    }},
-                    {typeof(ISummaryGenerator), typeof(SummaryGenerator)},
-                    {typeof(IContentQueryGenerator), typeof(ContentQueryGenerator)},
-                    {typeof(IContentTypeGenerator ), typeof(ContentTypeGenerator)},
-                    {typeof(IContentManager), typeof(ContentManager)},
-                    {typeof(IImageGenerator), typeof(ImageGenerator)},
                     {typeof(NodeObserver), new[] {
                         typeof(AppCacheInvalidator),
                         typeof(AppStorageInvalidator),
@@ -892,19 +833,6 @@ namespace WebAppTests
                         typeof(WopiService),
                     }},
                     {typeof(IClientMetadataProvider), typeof(ClientMetadataProvider)},
-                    {typeof(ISnFeature), new []
-                    {
-                        typeof(SummaryGenerator),
-                        typeof(ContentQueryGenerator),
-                        typeof(ContentTypeGenerator),
-                        typeof(ContentManager),
-                        typeof(ImageGenerator)
-                    }},
-                    {typeof(ISummaryGenerator), typeof(SummaryGenerator)},
-                    {typeof(IContentQueryGenerator), typeof(ContentQueryGenerator)},
-                    {typeof(IContentTypeGenerator ), typeof(ContentTypeGenerator)},
-                    {typeof(IContentManager), typeof(ContentManager)},
-                    {typeof(IImageGenerator), typeof(ImageGenerator)},
                     {typeof(NodeObserver), new[] {
                         typeof(AppCacheInvalidator),
                         typeof(AppStorageInvalidator),
@@ -958,19 +886,6 @@ namespace WebAppTests
                         typeof(WopiService),
                     }},
                     {typeof(IClientMetadataProvider), typeof(ClientMetadataProvider)},
-                    {typeof(ISnFeature), new []
-                    {
-                        typeof(SummaryGenerator),
-                        typeof(ContentQueryGenerator),
-                        typeof(ContentTypeGenerator),
-                        typeof(ContentManager),
-                        typeof(ImageGenerator)
-                    }},
-                    {typeof(ISummaryGenerator), typeof(SummaryGenerator)},
-                    {typeof(IContentQueryGenerator), typeof(ContentQueryGenerator)},
-                    {typeof(IContentTypeGenerator ), typeof(ContentTypeGenerator)},
-                    {typeof(IContentManager), typeof(ContentManager)},
-                    {typeof(IImageGenerator), typeof(ImageGenerator)},
                     {typeof(NodeObserver), new[] {
                         typeof(AppCacheInvalidator),
                         typeof(AppStorageInvalidator),
