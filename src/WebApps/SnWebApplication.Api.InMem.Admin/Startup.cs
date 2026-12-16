@@ -44,15 +44,7 @@ namespace SnWebApplication.Api.InMem.Admin
                 .AddSenseNetInMemoryProviders()
                 .AddSenseNetOData()
                 .AddSenseNetWebHooks()
-                .AddSenseNetWopi()
-                .AddSenseNetSemanticKernel(options =>
-                {
-                    Configuration.Bind("sensenet:ai:SemanticKernel", options);
-                })
-                .AddSenseNetAzureVision(options =>
-                {
-                    Configuration.Bind("sensenet:ai:AzureVision", options);
-                });
+                .AddSenseNetWopi();
         }
 
         // This method gets called by the runtime. Use this method to configure the HTTP request pipeline.

@@ -101,6 +101,24 @@ namespace SenseNet.ODataTests
             });
         }
 
+        [TestMethod]
+        public async Task OD_MBO_BuiltIn_GetFeatures_CachedResponse()
+        {
+            await ODataTestAsync(async () =>
+            {
+                const string path = "/OData.svc/('Root')/GetFeatures";
+                var first = await ODataGetAsync(path, "");
+                var cached = await ODataGetAsync(path, "");
+
+                Assert.AreEqual(200, first.StatusCode);
+                Assert.AreEqual(200, cached.StatusCode);
+                var result = GetObject(first);
+                Assert.IsInstanceOfType<JArray>(result["features"]);
+                Assert.IsTrue(JToken.DeepEquals(result, Deserialize(cached.Result)),
+                    $"Expected {first.Result} but received {cached.Result} from the cache.");
+            });
+        }
+
         /* ====================================================================== RepositoryTools */
 
         [TestMethod, TestCategory("Services")]
